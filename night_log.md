@@ -128,3 +128,49 @@ training/eval, (2) BOM strip, (3) READ-TO-JUDGE modal, (4) act on fable review f
 - Data research (fable, read-only): survey JTWC, BoM, RSMC Tokyo, HURDAT2 mirrors,
   IBTrACS series; rank for training volume + an independent blind test set.
 - Competition-risk review (fable, read-only): scored-clause-focused improvement list.
+
+## Morning (post-compaction) — status for review
+
+### Retest: GREEN
+- Base selftest: **27/27** (headless Chrome, `?selftest`).
+- Eval-CSV sweep: **8 storms x 30/30** (`?selftest&eval=test_storm_<n>.csv`).
+- Blind forecast (evaluate.py): model **19.3 nm/step** vs persistence 24.4 nm.
+  Old embedded weights preserved (subagent correctly did NOT embed the regressed
+  retrain). Weights identical HEAD vs working, confirmed via omu diff.
+
+### Bug fixed overnight (commit ef52289)
+- FORECAST prompt line had a ternary-precedence bug:
+  `+(cond?"intensifying":"weakening"+rest)` — `+` binds tighter than `?:`, so
+  the else branch swallowed the rest of the concatenation, breaking JS parse
+  ("missing ) after argument list" at the served page). Rewrote as named
+  locals (trend/windRange/presChg/sstRange) so each ternary is self-contained.
+  This was the last blocker: selftest went 0 -> 27 after it.
+
+### Subagent result (commit 492d250)
+- HURDAT2 loader + synthetic augmentation added to train.py. Merged retrain
+  produced 308k windows but MAE regressed 0.149 > 0.0995. Weights NOT embedded.
+  Code kept (gitignored data/hurdat2.txt) for future capacity/cadence tuning.
+  Hypotheses logged in commit body: pre-satellite-era fix noise, aggressive
+  augmentation (20deg rot, 15% speed), 1-6h cadence mismatch with 6h IBTrACS.
+
+### Open (not blocked, not demo-critical)
+1. **Cadence feature** (Q4): train on 6h steps, competition data is 2h. Dense
+   HURDAT2 windows partially help but the model has no step-size input. Full
+   fix: add cadence (h/step) as a feature + build 2h-interp training windows.
+   Risk if ignored: forecast speed could be ~3x too slow on a 2h sheet.
+2. **BOM strip** in parseCSV (Q3): 1 line. Excel UTF-8-BOM CSVs break the
+   header matcher on cell 0.
+3. **ATCF archive** (research): NHC forecast-vs-best pairs since 1969 = best
+   blind-test source. Not downloaded; venue is offline anyway, dev-only gain.
+4. **JMA WP tables**: independent cross-agency validation. Not downloaded.
+
+### Git state
+```
+492d250 feat(train): HURDAT2 + augmentation (weights preserved)
+ef52289 fix: FORECAST ternary precedence (unblocks selftest)
+442f81a feat: CSV/wind/calib/USB/SST/cone/keys/read-to-judge/prompt-attribution
+0905156 chore: night log + NASA containers
+7ffbe56 feat: demo clock, tolerance ring, scale bar, localStorage, eval hook
+576564b chore: init
+```
+Revert any single commit independently; weights blob untouched since 576564b.
