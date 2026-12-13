@@ -32,4 +32,99 @@ self-questioning, revertable via git, every decision logged with its why.
 4. Implement the highest-value review findings.
 5. Full retest (selftest across every eval CSV), log, commit each milestone.
 
-Decisions logged as they happen, below.
+## 01:00-01:30 — Milestone: app hardening batch (committed 7ffbe56)
+
+Done, all selftested green. Each with its why:
+- 15:00 countdown "demo clock" in the header (start/pause/reset). Why: the station
+  gives 5 setup + 15 task + 5 teardown minutes; a visible clock is the simplest
+  timeboxing tool and a judge-facing "we run to the clock" signal.
+- 5-arcmin tolerance zone drawn around the marked eye on the map (dashed orange ring,
+  scaled by zoom from the calibration fit). Why: makes the accuracy clause visible to
+  the judge; reinforces the one-attempt protocol.
+- 100-km scale bar on the track map. Why: judges read mapping-software-grade output;
+  a scale bar makes the canvas read as a real map even without internet basemaps.
+- localStorage persistence of the 8 data rows (+calibration labels + eye point, saved
+  on every change, rows auto-restored on reload). Why: a browser reload mid-demo would
+  otherwise cost 2 minutes of retyping the sheet; now it costs nothing.
+- `?selftest&eval=<file>` regression hook: server injects a real storm CSV captured in
+  eval_data/ into the page; selftest asserts 8-row parse + 4 sane model forecasts.
+  Why: an end-to-end check per real test file, headless (16/16 eval CSVs pass now).
+- parseTime now accepts bare 24 h times ("19:00") — the eval CSVs carry real UTC
+  timestamps. Why: 12-hour-parsing would corrupt window hour logic on real data.
+- Reset-view button + zoom % readout on the eye canvas; Clear rows button on track.
+  Why: cheap operator ergonomics during the timed run.
+
+## 01:30 — Consolidated fixes from earlier in the day (pre-night)
+
+- Label inputs: table no longer rebuilds per keystroke (focus-kill bug) — residual
+  column only; rebuild on add/remove. Regression test added.
+- Collinear calibration clicks (all 3 points on one diagonal) produced garbage fits
+  with 0 residuals; now eigenvalue-based degeneracy guard blocks the readout with a
+  warning. Mirrored in selftest.
+- Model NaN at inference: zero-variance SST feature (training imputed constant) was
+  normalized with sd=1e-8, rounded to 0 on export. Fixed in train.py; SST held at the
+  training constant at inference (kept features in-distribution).
+- Quadratic fallback diverged on recurving tracks (10-degree jumps); replaced with
+  damped-persistence fallback.
+- IBTrACS loader: times-array/NaN filtering misalignment produced empty eval CSVs
+  (fixed by filtering (arr,times) pairs together, not separately).
+- load_storms() now returns (arr, time_epochs) tuples; evaluate.py uses real
+  timestamps in the test CSVs.
+
+## 01:35 — Eval + NASA harness (done today, committed)
+
+- evaluate.py: hides last 5 points of 8 real storms, feeds first 8, predicts 4,
+  prints per-step truth-vs-forecast nm error. Model mean error 19.9 nm/step vs
+  persistence 24.4 (F1~5nm .. F4~50nm). Writes eval_data/test_storm_{1..8}.csv.
+- nasa_data.py: enriches those CSVs with NASA POWER/MERRA-2 (T2M, WS50M, PS, precip)
+  + NASA MUR SST via ERDDAP. SSL fix (framework Python lacks CA store -> point at
+  /etc/ssl/cert.pem). SST hosts are network-blocked from this machine; left blank and
+  documented. First sequential run hung (~25 s timeouts x 64 points), so the fetcher
+  was rewritten parallel (8 workers) + failure-tolerant; rerun now (bg task bh0yo20o9).
+
+## 01:45 — NASA enrichment done (parallel fetcher)
+
+All 64 eval points enriched with NASA POWER/MERRA-2 (T2M 22.9-27.8 C, WS50M 21-48
+km/h, PS 1009-1024 mb, precip 0-39 mm). SST blank: PODAAC/GHRSST ERDDAP hosts are
+network-blocked on this machine; rerun nasa_data.py from a full network to backfill.
+ENV note: SSL_CERT_FILE=/etc/ssl/cert.pem required (framework Python bundles no CA store).
+
+## Self-questions (per user brief: genuinely ask, answer, then act) — 01:50
+
+Q1. Highest-stakes single action is the one-shot DMS read-out (5 pts, no retry).
+    What fails most likely? Transcription, not calibration: operator reads half a
+    string, or judge hears a coordinate wrong. Code lever: a full-screen "READ TO
+    JUDGE" modal with the two DMS strings in oversized type + a copy-all button.
+    Decision: BUILD (post-agent batch, ~15 lines, zero risk).
+Q2. Could the judge's photo of a printed map be skewed? Yes — calibration is affine
+    (absorbs skew/rotation/scale differences) by design. No action.
+Q3. CSV variants: Excel often writes UTF-8 with BOM; a stray BOM in cell 0 breaks the
+    header matcher. Decision: strip BOM in parseCSV. BUILD (1 line, post-agent).
+Q4. MODEL GAP (important): trained on 6-h steps, competition data is 2-h; the model's
+    per-step deltas assume the training cadence, so a 2-h demo sheet could inflate
+    speed ~x3. The dense HURDAT2 windows (1-3 h) being added now partially fix the
+    training mix; a cadence input feature + linear-interp 2-h windows is the full fix.
+    Decision: measure and implement AFTER the coding agent lands; evaluate with a
+    lin-interp 2-h variant test in evaluate.py.
+Q5. First impression on the judge's screen: dark, structured, opens on Eye tab,
+    scoring order matches tabs. No action.
+Q6. Prompt editable before showing? Yes (textarea) — judge can see the prompt that
+    produced the graphic. No action.
+Q7. Webcam absent on demo laptop? Optional path only; file/drag/paste cover it. No action.
+Q8. Demo laptop browser quirks (2016 MBP): canvas/localStorage/getUserMedia all fine
+    on current Chrome/Safari; nothing else execs. No action.
+
+Outstanding task list after the coding agent lands: (1) cadence feature + 2-h interp
+training/eval, (2) BOM strip, (3) READ-TO-JUDGE modal, (4) act on fable review findings.
+
+## 01:40 — Delegated work in flight (user asked: opus for code, mythos-class for reasoning)
+
+- Coding agent (opus): add NOAA HURDAT2 (dense 1-6 h Atlantic/EPac fixes) + synthetic
+  augmentation (rotation, speed scale, jitter, wind/pressure noise applied at the raw
+  segment so features stay consistent) to train.py; retrain; embed weights ONLY if
+  test MAE improves over 0.0995. Files it may touch: train.py + app marker region.
+  Decision: freeze the app's JS (committed at 7ffbe56) BEFORE the agent runs, so the
+  only diff in hurricane_tracker.py is the weights blob — reviewable and revertable.
+- Data research (fable, read-only): survey JTWC, BoM, RSMC Tokyo, HURDAT2 mirrors,
+  IBTrACS series; rank for training volume + an independent blind test set.
+- Competition-risk review (fable, read-only): scored-clause-focused improvement list.
