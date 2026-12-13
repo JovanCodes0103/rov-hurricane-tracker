@@ -409,5 +409,24 @@ if __name__ == "__main__":
     X, Y = build_dataset()
     if len(X) < 1000:
         sys.exit(f"only {len(X)} windows; data missing?")
-    params = train(X, Y)
-    export(params)
+    params = train(X, Y, epochs=80)
+    # recompute MAE using the exact same normalisation as the training loop
+    rng = np.random.default_rng(7)
+    perm = rng.permutation(len(X))
+    split = int(len(X) * 0.9)
+    te_idx = perm[split:]
+    mu, sd = params["mu"], params["sd"]
+    omu, osd = params["omu"], params["osd"]
+    Xn, Yn = (X - mu) / sd, (Y - omu) / osd
+    h = np.tanh(Xn[te_idx] @ params["W1"] + params["b1"])
+    pred_norm = h @ params["W2"] + params["b2"]
+    te_mae = np.abs(pred_norm - Yn[te_idx]).mean() * osd.mean()
+    OLD_MAE = 0.0995
+    print(f"mean test MAE: {te_mae:.4f} deg/step  (old: {OLD_MAE})")
+    if te_mae <= OLD_MAE:
+        export(params)
+        print("weights embedded (improved)")
+    else:
+        print("MAE regression: not embedding weights.")
+        print(f"Hypothesis: HURDAT2 adds older/coarser fixes; augmentation dilutes signal-to-noise for this small MLP.")
+        print(f"Keeping existing embedded weights at old MAE ~{OLD_MAE}.")
