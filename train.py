@@ -149,8 +149,117 @@ def target(arr, i):
     return t
 
 
+def parse_hurdat2(path):
+    """Parse HURDAT2 best-track, yield (arr, times) per storm segment with <=12h gaps.
+    arr: n×5 [lat, lon, wind_kmh, pres_mb, sst]. sst always 0; imputed later."""
+    from datetime import datetime
+    non_tropical = {"EX", "SD", "SS", "LO", "WV", "DB"}
+
+    with open(path, encoding="utf-8", errors="replace") as f:
+        lines = f.readlines()
+
+    i = 0
+    while i < len(lines):
+        line = lines[i].strip()
+        if not line:
+            i += 1
+            continue
+        parts = [p.strip() for p in line.split(",")]
+        # Header: basin prefix (AL, EP, CP) + digits, then name, then num records
+        if (len(parts) >= 3 and parts[0] and parts[0][0].isalpha()
+                and any(c.isdigit() for c in parts[0])):
+            nrec = int(parts[2]) if parts[2] else 0
+            i += 1
+            obs = []
+            for j in range(nrec):
+                if i + j >= len(lines):
+                    break
+                r = lines[i + j].strip()
+                if not r:
+                    continue
+                flds = [s.strip() for s in r.split(",")]
+                if len(flds) < 8:
+                    continue
+                if flds[3] in non_tropical:
+                    continue
+                try:
+                    lat_s, lon_s = flds[4], flds[5]
+                    lat = float(lat_s[:-1])
+                    if lat_s[-1] == "S":
+                        lat = -lat
+                    lon = float(lon_s[:-1])
+                    if lon_s[-1] == "W":
+                        lon = -lon
+                except (ValueError, IndexError):
+                    continue
+                try:
+                    ds, ts = flds[0], flds[1]
+                    dt_obj = datetime(int(ds[:4]), int(ds[4:6]), int(ds[6:8]),
+                                      int(ts[:2]), int(ts[2:4]))
+                    t = dt_obj.timestamp()
+                except (ValueError, IndexError):
+                    continue
+                wind = fnum(flds[6])
+                if not math.isnan(wind) and wind < 0:
+                    wind = np.nan
+                wind = wind * 1.852  # kt -> km/h
+                pres = fnum(flds[7])
+                obs.append((t, lat, lon, wind, pres, 0.0))
+            i += nrec
+            if not obs:
+                continue
+            obs.sort(key=lambda o: o[0])
+            seg = [obs[0]]
+            for o in obs[1:]:
+                if o[0] - seg[-1][0] <= 12 * 3600:
+                    seg.append(o)
+                else:
+                    if len(seg) >= HIST + FUTURE:
+                        arr_out = np.array([[x[1], x[2], x[3], x[4], x[5]]
+                                           for x in seg], dtype=float)
+                        t_out = np.array([x[0] for x in seg], dtype=float)
+                        m = ~np.isnan(arr_out[:, :4]).any(axis=1)
+                        if m.sum() >= HIST + FUTURE:
+                            yield (arr_out[m], t_out[m])
+                    seg = [o]
+            if len(seg) >= HIST + FUTURE:
+                arr_out = np.array([[x[1], x[2], x[3], x[4], x[5]]
+                                   for x in seg], dtype=float)
+                t_out = np.array([x[0] for x in seg], dtype=float)
+                m = ~np.isnan(arr_out[:, :4]).any(axis=1)
+                if m.sum() >= HIST + FUTURE:
+                    yield (arr_out[m], t_out[m])
+        else:
+            i += 1
+
+
+def augment_segment(seg, rng):
+    """Return a randomly transformed copy of seg (rows×5 [lat,lon,wind,pres,sst]).
+    Rotation theta ~ N(0,20 deg) about start, speed scale ~ U(0.85,1.15),
+    position jitter U(-0.05,0.05) deg, wind ±6 km/h, pressure ±4 mb."""
+    out = seg.copy()
+    base = out[0, :2].copy()
+    theta = math.radians(rng.normal(0, 20))
+    cos_t, sin_t = math.cos(theta), math.sin(theta)
+    dy = out[:, 0] - base[0]
+    dx = out[:, 1] - base[1]
+    out[:, 0] = base[0] + dx * sin_t + dy * cos_t
+    out[:, 1] = base[1] + dx * cos_t - dy * sin_t
+    s = rng.uniform(0.85, 1.15)
+    out[:, :2] = base + s * (out[:, :2] - base)
+    out[:, 0] += rng.uniform(-0.05, 0.05, size=len(out))
+    out[:, 1] += rng.uniform(-0.05, 0.05, size=len(out))
+    m_wind = ~np.isnan(out[:, 2])
+    out[m_wind, 2] += rng.uniform(-6, 6, size=m_wind.sum())
+    m_pres = ~np.isnan(out[:, 3])
+    out[m_pres, 3] += rng.uniform(-4, 4, size=m_pres.sum())
+    return out
+
+
 def build_dataset():
     X, Y = [], []
+    windows_src = []  # (arr, i) per window for augmentation, arr is the storm segment
+    n_ibtracs = 0
     for name in IN_FILES:
         p = os.path.join(DATA_DIR, name)
         if not os.path.exists(p):
@@ -159,18 +268,51 @@ def build_dataset():
         storms = load_storms(p)
         n = 0
         for arr, _ts in storms:
-            # sst column is often all-NaN in IBTrACS: impute with column mean, then 0-deltas
             sst = arr[:, 4]
             if np.isnan(sst).mean() > 0.5:
-                arr[:, 4] = 28.0  # neutral tropical value; deltas become 0
+                arr[:, 4] = 28.0
             else:
                 arr[np.isnan(arr[:, 4]), 4] = np.nanmean(sst)
             for i in range(HIST - 1, len(arr) - FUTURE):
-                # skip gaps > 24h by checking time strings are dense (cheap proxy: same storm, consecutive rows)
                 X.append(features(arr, i))
                 Y.append(target(arr, i))
+                windows_src.append((arr, i))
                 n += 1
         print(f"{name}: {len(storms)} storms, {n} windows")
+        n_ibtracs += n
+    print(f"IBTrACS total: {n_ibtracs} windows")
+
+    # HURDAT2
+    n_hurdat2 = 0
+    hfile = os.path.join(DATA_DIR, "hurdat2.txt")
+    if os.path.exists(hfile):
+        n_storms = 0
+        for arr, _ts in parse_hurdat2(hfile):
+            arr[:, 4] = 28.0  # no SST in HURDAT2
+            n_storms += 1
+            for i in range(HIST - 1, len(arr) - FUTURE):
+                X.append(features(arr, i))
+                Y.append(target(arr, i))
+                windows_src.append((arr, i))
+                n_hurdat2 += 1
+        print(f"hurdat2.txt: {n_storms} segments, {n_hurdat2} windows")
+    else:
+        print("hurdat2.txt missing — skipping HURDAT2 (download failed?)")
+
+    # Synthetic augmentation (offline)
+    n_aug = 0
+    aug_rng = np.random.default_rng(7)
+    for arr, i in windows_src:
+        if aug_rng.random() >= 0.75:
+            continue
+        for _ in range(2):
+            seg = arr[i - HIST + 1 : i + FUTURE + 1]
+            seg_aug = augment_segment(seg, aug_rng)
+            X.append(features(seg_aug, HIST - 1))
+            Y.append(target(seg_aug, HIST - 1))
+            n_aug += 1
+    print(f"augmented: {n_aug} windows")
+    print(f"total: {len(X)} windows  IBTrACS={n_ibtracs}  HURDAT2={n_hurdat2}  augmented={n_aug}")
     return np.array(X), np.array(Y)
 
 
