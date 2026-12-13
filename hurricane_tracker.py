@@ -98,7 +98,7 @@ h3{margin:2px 0 8px;font-size:15px;color:var(--acc)}
 <div class="panel" style="flex:1 1 380px;min-width:380px">
 <h3>Grid calibration (click line crossings, type their labels)</h3>
 <table id="calTbl"><thead><tr><th>#</th><th>Latitude label</th><th>Longitude label</th><th>resid</th><th></th></tr></thead><tbody></tbody></table>
-<div class="note">Labels as printed, e.g. <b>18°N</b> / <b>153°W</b> or <b>18 28 N</b> / <b>153 11 W</b> or decimal. 3+ points needed; 4+ recommended.</div>
+<div class="note">Labels as printed, e.g. <b>18°N</b> / <b>153°W</b> or <b>18 28 N</b> / <b>153 11 W</b> or decimal. 3+ points needed; 4+ recommended. If only two labelled crossings are visible, click a third crossing (e.g. a grid line hitting the map border) and estimate its coordinates — the residual column will tell you if it fits.</div>
 <div class="spacer"></div>
 <h3>Eye position</h3>
 <div id="eyeOut" class="big">—</div>
@@ -107,6 +107,11 @@ h3{margin:2px 0 8px;font-size:15px;color:var(--acc)}
 <div class="spacer"></div>
 <button class="act" id="lockBtn">Confirm &amp; lock answer</button>
 <div class="note">One attempt only: two people must agree before locking, then read the DMS values to the judge.</div>
+<div id="judgeRead" style="display:none;background:#000a14;border:2px solid var(--good);border-radius:12px;padding:26px;margin-top:12px;text-align:center">
+<div style="font:64px/1.3 ui-monospace,Menlo,monospace;color:var(--good)" id="jdLat"></div>
+<div style="font:64px/1.3 ui-monospace,Menlo,monospace;color:var(--good)" id="jdLon"></div>
+<div style="font-size:22px;color:var(--dim);margin-top:4px">read these two numbers to the judge</div>
+</div>
 </div></div></section>
 
 <!-- ============ TAB 2: TRACK ============ -->
@@ -128,6 +133,7 @@ h3{margin:2px 0 8px;font-size:15px;color:var(--acc)}
 <button class="act" id="csvExBtn">Load manual example</button>
 <button class="act" id="rowsClr">Clear</button>
 </div>
+<div class="note">USB-A drive not mounting? The printed sheet is your fallback — type it directly into the cells below.</div>
 <div class="spacer"></div>
 <table id="dataTbl"><thead><tr><th>Time</th><th>Latitude</th><th>Longitude</th><th>Wind km/h</th><th>Press mb</th><th>SST °C</th></tr></thead><tbody></tbody></table>
 <div class="note">All cells editable — type the printed sheet if the CSV misparses. Lat/long accept DMS (30°13' N) or decimal.</div>
@@ -415,7 +421,10 @@ window.addEventListener("paste",ev=>{
 $("mCal").onclick=()=>{E.mode="cal";$("mCal").classList.add("on");$("mEye").classList.remove("on");};
 $("mEye").onclick=()=>{E.mode="eye";$("mEye").classList.add("on");$("mCal").classList.remove("on");};
 $("lockBtn").onclick=()=>{ if(!E.fit||!E.eye) return; E.locked=true;
-  $("lockBtn").textContent="Locked ✓ (one attempt — read it to the judge)"; drawEye(); saveState(); };
+  $("lockBtn").textContent="Locked ✓ (one attempt — read it to the judge)"; drawEye(); saveState();
+  const ll=pxToLL(E.eye.x,E.eye.y);
+  $("jdLat").textContent=fmtDMSfull(ll.lat,true); $("jdLon").textContent=fmtDMSfull(ll.lon,false);
+  $("judgeRead").style.display="block"; };
 $("viewRst").onclick=()=>{ if(!E.img) return; E.scale=Math.min(eyeCv.width/E.w,eyeCv.height/E.h)*0.98;
   E.ox=(eyeCv.width-E.w*E.scale)/2; E.oy=(eyeCv.height-E.h*E.scale)/2; drawEye(); };
 $("eyeCamBtn").onclick=async()=>{
@@ -443,12 +452,14 @@ function blankRows(n){ const r=[]; for(let i=0;i<n;i++) r.push({time:"",lat:"",l
 function parseCSV(text){
   const lines=text.split(/\\r?\\n/).filter(l=>l.trim());
   let hi=-1,map=null;
-  for(let i=0;i<Math.min(6,lines.length);i++){
+  for(let i=0;i<Math.min(10,lines.length);i++){
     const cells=lines[i].split(/[,;\\t]/).map(s=>s.trim().toUpperCase());
     const idx={};
     cells.forEach((c,j)=>{ if(/TIME/.test(c)) idx.time=j; else if(/LAT/.test(c)) idx.lat=j;
-      else if(/LON/.test(c)&&!/ALON/.test(c)) idx.lon=j; else if(/WIND/.test(c)) idx.wind=j;
-      else if(/PRESS/.test(c)) idx.pres=j; else if(/SST|SEA SURFACE|TEMP/.test(c)) idx.sst=j; });
+      else if(/LON/.test(c)&&!/ALON/.test(c)) idx.lon=j;
+      else if(/WIND|WS\\b|VMAX|VMAX/.test(c)) idx.wind=j;
+      else if(/PRESS|MSLP|SLP/.test(c)) idx.pres=j;
+      else if(/SST|SEA SURFACE|TEMP/.test(c)) idx.sst=j; });
     if(idx.time!=null&&idx.lat!=null&&idx.lon!=null){ hi=i; map=idx; break; }
   }
   if(!map) return null;
@@ -518,9 +529,23 @@ function drawMap(ctx,W,H,g,opts){
     g.forEach((r,i)=>i?ctx.lineTo(X(r.lon),Y(r.lat)):ctx.moveTo(X(r.lon),Y(r.lat))); ctx.stroke(); }
   // forecast dashed
   if(fcast.length){ const last=g[g.length-1];
+    // uncertainty cone: fan from the last observed point, widening per step
+    ctx.fillStyle="rgba(255,218,80,.14)";
+    ctx.beginPath(); ctx.moveTo(X(last.lon),Y(last.lat));
+    for(let k=fcast.length-1;k>=0;k--){
+      const p=fcast[k], w=0.25*(k+1)*sc; // cone half-width in px, widens with horizon
+      ctx.lineTo(X(p.lon)+w,Y(p.lat));
+    }
+    for(let k=0;k<fcast.length;k++){
+      const p=fcast[k], w=0.25*(k+1)*sc;
+      ctx.lineTo(X(p.lon)-w,Y(p.lat));
+    }
+    ctx.closePath(); ctx.fill();
+    // dashed median line
     ctx.setLineDash([14,10]); ctx.lineWidth=5; ctx.strokeStyle="#ffd43b"; ctx.beginPath();
     ctx.moveTo(X(last.lon),Y(last.lat));
     fcast.forEach(p=>ctx.lineTo(X(p.lon),Y(p.lat))); ctx.stroke(); ctx.setLineDash([]);
+    // forecast diamonds + labels
     ctx.font="bold 20px system-ui";
     fcast.forEach((p,i)=>{ const x=X(p.lon),y=Y(p.lat);
       ctx.fillStyle="#ffd43b"; ctx.beginPath(); ctx.moveTo(x,y-13); ctx.lineTo(x+13,y); ctx.lineTo(x,y+13); ctx.lineTo(x-13,y); ctx.closePath(); ctx.fill();
@@ -561,7 +586,11 @@ function drawMap(ctx,W,H,g,opts){
 function redrawTrack(){
   const g=cleanRows();
   const n=g.length;
-  $("trkNote").textContent = n?n+" of 8 points plotted · "+g.filter(r=>!isNaN(r.wind)).length+" with wind" : "waiting for data…";
+  const wcnt=g.filter(r=>!isNaN(r.wind)).length;
+  let nt=$("trkNote");
+  nt.textContent = n?n+" of 8 points plotted · "+wcnt+" with wind" : "waiting for data…";
+  if(n&&wcnt&&g.every(r=>r.wind<50)) nt.innerHTML+=' <span class="warn">Wind &lt;50 km/h — if the sheet uses knots, multiply by 1.852.</span>';
+  if(n===0&&T.rows.length===8&&T.rows[0].time!=="") nt.innerHTML='<span class="bad">CSV header not recognised — check column names, or type the printed sheet below.</span>';
   drawMap($("trkCv").getContext("2d"),1600,1000,g,{key:true});
   redrawForecast(g);
 }
@@ -585,7 +614,7 @@ function modelFeatures(g){
     dLa+=a; dLo+=b; sp+=Math.hypot(a,b); }
   dLa/=g.length-1; dLo/=g.length-1; sp/=g.length-1;
   // SST held at the training constant (IBTrACS has no SST; keeps features in-distribution)
-  f.push(L.lat,L.lon,L.wind,L.pres,28.0,sp,Math.atan2(dLo,dLa));
+  f.push(L.lat,L.lon,L.wind,L.pres,isNaN(L.sst)?28.0:L.sst,sp,Math.atan2(dLo,dLa));
   return f;
 }
 function modelPredict(g){
@@ -636,7 +665,11 @@ function buildPrompt(g,fc){
   if(pres.length) lines.push("PRESSURE: minimum "+Math.round(Math.min(...pres))+" mb at the peak, rising to "+Math.round(last.pres)+" mb — extratropical transition risk.");
   if(ssts.length) lines.push("SST fuel: "+Math.min(...ssts).toFixed(1)+" to "+Math.max(...ssts).toFixed(1)+" °C.");
   lines.push("");
-  lines.push("MODEL FORECAST — locally-trained expert neural path model (MLP, "+MODEL.n_in+"-input, trained on NOAA IBTrACS historical tracks, runs fully offline). Predicted "+cd+" h steps:");
+  lines.push("FORECAST — derived from the observed wind-speed trend ("+(g[g.length-1].wind-g[0].wind>0?"intensifying":"weakening"+
+    " from "+Math.round(g[0].wind)+" to "+Math.round(g[g.length-1].wind)+" km/h in "+cd*(g.length-1)+" h, Category "+catOf(peak.wind)+" peak at "+peak.time+
+    "), pressure change ("+(isNaN(pres[pres.length-1])||isNaN(pres[0])?"":"from "+Math.round(pres[0])+" to "+Math.round(pres[pres.length-1])+" mb")+
+    "), and sea surface temperature ("+(ssts.length?""+ssts[0].toFixed(1)+"–"+ssts[ssts.length-1].toFixed(1)+" C":"—")+").");
+  lines.push("Model: locally-trained expert neural path model (MLP, "+MODEL.n_in+"-input, trained on NOAA IBTrACS historical tracks, runs fully offline). Predicted "+cd+" h steps:");
   fc.forEach((p,i)=>lines.push("  F"+(i+1)+": "+fmtDMSfull(p.lat,true)+" "+fmtDMSfull(p.lon,false)));
   lines.push("");
   lines.push("RENDER: dark ocean map with 1° graticule, solid observed track (8 markers labelled with time and wind speed, colour-coded by Saffir-Simpson category), dashed yellow forecast line through F1-F4 with a uncertainty cone, category key, title 'Track + AI Forecast'.");
@@ -668,6 +701,12 @@ function show(id){ ["Eye","Track","Forecast"].forEach(t=>{
   $("sec"+t).classList.toggle("on",t===id); $("tab"+t).classList.toggle("on",t===id); });
   if(id==="Eye") drawEye(); }
 $("tabEye").onclick=()=>show("Eye"); $("tabTrack").onclick=()=>show("Track"); $("tabForecast").onclick=()=>show("Forecast");
+/* keyboard shortcuts under time pressure */
+window.addEventListener("keydown",ev=>{
+  if(ev.target.tagName==="INPUT"||ev.target.tagName==="TEXTAREA") return;
+  if(ev.key==="1") show("Eye"); else if(ev.key==="2") show("Track"); else if(ev.key==="3") show("Forecast");
+  else if(ev.key==="l"||ev.key==="L"){ ev.preventDefault(); $("lockBtn").click(); }
+  else if(ev.key==="Enter"||ev.key===" "){ ev.preventDefault(); timerInt?timerStop():timerStart(); } });
 
 /* ---------------- selftest ---------------- */
 function selftest(){
