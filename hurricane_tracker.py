@@ -450,6 +450,7 @@ const EXAMPLE_CSV = `Time,Latitude,Longitude,Wind Speed,Pressure,Sea Surface Tem
 const T = {rows:[]};
 function blankRows(n){ const r=[]; for(let i=0;i<n;i++) r.push({time:"",lat:"",lon:"",wind:"",pres:"",sst:""}); return r; }
 function parseCSV(text){
+  if(text.charCodeAt(0)===0xFEFF) text=text.slice(1);  // strip UTF-8 BOM (Excel export)
   const lines=text.split(/\\r?\\n/).filter(l=>l.trim());
   let hi=-1,map=null;
   for(let i=0;i<Math.min(10,lines.length);i++){
