@@ -208,10 +208,13 @@ HF's right use is testing, not training. `evaluate.py --hf` blind-tests the
 embedded model on HF storms genuinely absent from IBTrACS training. Key trap:
 SID schemes differ (HF `AL022024` vs IBTrACS v04r00 `1851175N26270`) — the
 first filter matched nothing and "unseen" was 1561 (all of HF). Dedup by
-**(name, year)** instead → 32 truly-unseen named storms (14 from 2024:
+**(name, year)** instead → 32 "truly-unseen" named storms (14 from 2024:
 BERYL/DEBBY/ERNESTO/FRANCINE/GORDON/HELENE/ISAAC/JOYCE/KIRK/LESLIE/MILTON/
 OSCAR/RAFAEL/SARA, all after my IBTrACS vintage). parse_hf now yields
-(sid, arr, times).
+(sid, arr, times). **Later correction:** that 32 was leak-contaminated —
+IBTrACS writes `NOT_NAMED`, HF writes `UNNAMED`, so unnamed training storms
+slipped past the name match. Normalizing both to one token gives **17**
+truly-unseen storms. All --hf numbers below predate that fix.
 
 Full sweep (all 32, seed 11, hide 5 / feed 8 / predict 4):
 
@@ -283,3 +286,19 @@ Selftest 27/27 (30/30 with `?eval=`), `node --check` clean. Weights 168 KB.
 carry most of it: the cleaned 3 h set contains no steps that wild, so noisy
 6 h inputs extrapolate further. That set is 6 h-cadence, pre-satellite-heavy,
 n=32 — the opposite of the competition sheet. Documented in README.
+**Later correction:** those --hf numbers were leak-contaminated. AL041947 and
+AL091945 are unnamed storms: IBTrACS `NOT_NAMED` vs HF `UNNAMED` defeated the
+name dedup, so training storms were scored as "unseen" and blamed for the gap.
+
+## --hf leak + cadence fix (code review)
+
+Two fixes to `evaluate.py --hf`: (1) normalize `NOT_NAMED`/`UNNAMED` to one
+token before dedup → **17** truly-unseen storms, not 32; (2) accept only
+uniform-cadence windows and rescale the model's 3 h deltas by native_gap/3
+before scoring (persistence already uses native deltas). Corrected 8-storm
+sample (seed 11, all windows native 6 h): model **122.0 nm/step** (max 280.9)
+vs persistence **48.6 nm/step**. The earlier 71/83 nm model-vs-persistence
+comparison was doubly invalid: leaked training storms plus unscaled 3 h deltas
+against 6 h truth. Honest read: on 6 h out-of-distribution tracks the model
+loses badly to persistence; the 3 h in-distribution figure (15.5 vs 18.4 nm,
+unchanged) remains the competition expectation. README updated.
