@@ -34,7 +34,7 @@ python3 nasa_data.py    # add NASA weather columns to the eval CSVs (needs inter
 
 Measured on held-out real tracks (current model, 3 h steps so F1-F4 = 3/6/9/12 h): **F1 2.7 · F2 8.8 · F3 18.5 · F4 32.0 nm**, mean **15.5 nm** vs same-window persistence **18.4 nm**. On a 200-storm sample (`evaluate.py 7 --n 200`): model **14.5 nm**, persistence **20.1 nm**, and the previous weights scored 17.9 nm there. Model wins every step. Load `eval_data/test_storm_1.csv` in tab 2 → run tab 3 → compare F1-F4 with the table `evaluate.py` prints.
 
-Known weak spot: `evaluate.py --hf` (32 Atlantic storms missing from the IBTrACS copy on disk, 6 h cadence, many pre-1950 fixes) puts the model at **83 nm** vs persistence **73 nm** where the previous weights reached 71 nm. Two pre-satellite storms (AL041947, AL091945) carry most of that gap: the cleaner 3 h training set no longer contains steps that wild, so a bad input fix extrapolates further. Treat the 3 h figure as the honest expectation for competition-style data.
+Known weak spot: `evaluate.py --hf` (17 truly-unseen Atlantic storms, all test windows at native 6 h cadence, model deltas rescaled 6 h / 3 h before scoring) puts the model at **122.0 nm** vs persistence **48.6 nm** on the 8-storm sample. The earlier "32 unseen / 83 vs 73 nm" numbers were leak-contaminated: IBTrACS labels unnamed storms `NOT_NAMED` while HF uses `UNNAMED`, so unnamed (mostly pre-1950) storms already in training leaked into the "unseen" set — including AL041947/AL091945, the two storms previously blamed for the gap. With the leak fixed and cadence matched, the honest read is: on 6 h out-of-distribution tracks the model loses badly to persistence. Treat the 3 h figure as the honest expectation for competition-style data.
 
 ## Practice
 
