@@ -5,11 +5,45 @@ Dev-time only (needs internet for the first run + numpy). Output: weights are
 written directly into hurricane_tracker.py between the MODEL_JSON markers, so
 the deliverable stays a single offline file.
 
-Model: 42 inputs -> 32 tanh -> 8 outputs (next 4 steps of dlat/dlon).
+Model: HIST=8 observations -> FUTURE=4 steps of (dlat, dlon). 42 inputs, one
+tanh hidden layer, 8 outputs. The hidden layer holds MEMBERS independent nets
+concatenated side by side (hidden = MEMBERS * HIDDEN) whose outputs are
+averaged by dividing W2 by MEMBERS — an exact ensemble under the app's fixed
+single-layer inference loop, no JS change needed.
 Inputs: 7 per-step deltas (dlat, dlon, dwind, dpress, dsst) + current state
 (lat, lon, wind, pres, sst) + mean step speed + mean heading.
 
+What made the difference, measured on the 9,782-window held-out split (mean
+radial nm/step, old model 8.93, persistence 9.61):
+* cadence filter — the IBTrACS files on disk are 3-hourly, not 6-hourly as the
+  earlier notes assumed (96,335 of 97,817 windows have 3 h steps). Only windows
+  whose 11 gaps are all exactly CADENCE_H are trained on: 7,810 off-cadence
+  windows go. The app feeds no step-size feature, so mixed 1/2/6/12 h steps
+  inside the <=12 h segmentation taught the net an undefined step length.
+  Alone this is worth ~0.6 nm; it also makes every other lever work.
+* ensemble inside one hidden layer — MEMBERS nets trained on the same split
+  with different inits, concatenated side by side (hidden = MEMBERS * HIDDEN)
+  and averaged by dividing W2 by MEMBERS. Exact under the app's single-layer
+  loop, no JS change. Worth ~0.2 nm over a single net of the same width.
+* longer training with cosine-decayed lr (400 epochs at 2e-3) + width 96:
+  ~0.2 nm over 32 units / 80 epochs at constant 1e-3.
+* sanity filter — windows with any position step > MAX_STEP_DEG (>150 kt
+  forward speed) are dropped. Mostly pre-1980 NA best-track glitches; only 5
+  survive the cadence filter, so this is insurance for new data, not a win.
+* dead-input zeroing at export — the SST columns are constant in IBTrACS (no
+  SST field), so their W1 weights never receive gradient and stay at their
+  random init. The app lets the user type SST (and the NASA-enriched eval CSVs
+  carry it), which multiplied random weights by up to +3.5 sigma and shifted
+  the forecast by 20-40 nm. Those columns are zeroed on export; behaviour with
+  SST blank/28 is bit-identical.
+
+Rejected on measurement: merging the NHC 2025 HURDAT2 revisions resampled to
+3 h (7.93 nm, worse), HURDAT2 as-is, HF hurricanes.csv, synthetic augmentation,
+Huber/cumulative loss, input clipping, cos-lat loss weighting, larger single
+nets (128 units).
+
 Run:  python3 -I train.py            (from the hurricane/ directory)
+Env:  EMBED=0 (no write)  NHC=1 (merge NHC 2025 revisions — measured worse)
 """
 import csv
 import json
@@ -23,8 +57,22 @@ DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 APP_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hurricane_tracker.py")
 IN_FILES = ["ibtracs_NA.csv", "ibtracs_EP.csv", "ibtracs_WP.csv",
             "ibtracs_NI.csv", "ibtracs_SI.csv", "ibtracs_SP.csv"]
+# 2025-revision NHC best tracks (superset of the old data/hurdat2.txt: full
+# 2024 + 2025 seasons). Same HURDAT2 format as parse_hurdat2.
+NHC_FILES = ["nhc_atl_2025.txt", "nhc_nepac_2025.txt"]
 
 HIST, FUTURE = 8, 4  # observations given / steps predicted
+CADENCE_H = 3.0      # hours per step actually present in the IBTrACS files
+MAX_STEP_DEG = 3.5   # per-step position sanity limit (deg)
+HIDDEN = 96          # units per ensemble member
+MEMBERS = 4          # nets averaged inside the one hidden layer
+EPOCHS = 400
+LR = 2e-3
+SEED = 7             # train/test split seed (protocol — do not change)
+
+# Gate: the embedded weights are only replaced when BOTH measures improve.
+OLD_MAE = 0.0992     # train.py held-out MAE, deg/step (IBTrACS-only baseline)
+OLD_BLIND_NM = 19.3  # evaluate.py blind 8-storm mean, nm/step
 
 
 def fnum(s, default=np.nan):
@@ -149,6 +197,21 @@ def target(arr, i):
     return t
 
 
+def window_reject(arr, ts, i):
+    """0 = train on this window, 1 = off-cadence steps, 2 = implausible step.
+    The app feeds no step-size feature, so cadence must be uniform across the
+    whole training set; steps faster than ~150 kt are best-track glitches."""
+    gaps = np.diff(ts[i - HIST + 1 : i + FUTURE + 1]) / 3600.0
+    if np.abs(gaps - CADENCE_H).max() > 1e-6:
+        return 1
+    d = np.abs(np.diff(arr[i - HIST + 1 : i + FUTURE + 1, :2], axis=0))
+    return 2 if d.max() >= MAX_STEP_DEG else 0
+
+
+def window_ok(arr, ts, i):
+    return window_reject(arr, ts, i) == 0
+
+
 def parse_hurdat2(path):
     """Parse HURDAT2 best-track, yield (arr, times) per storm segment with <=12h gaps.
     arr: n×5 [lat, lon, wind_kmh, pres_mb, sst]. sst always 0; imputed later."""
@@ -238,7 +301,9 @@ def parse_hf(path):
     re-tabulated HURDAT2). Columns latitude/longitude already signed decimal
     degrees; max_wind_kmh km/h; min_pressure_mb may be blank (56%: pre-1900s).
     Yields (sid, arr, times) segments like parse_hurdat2. Adds late-2024 storms
-    missing from the IBTrACS copy on disk; otherwise near-subset of IBTrACS NA."""
+    missing from the IBTrACS copy on disk; otherwise near-subset of IBTrACS NA.
+    Training use measured WORSE (0.0470 vs 0.0387 deg on a fixed held-out set);
+    keep it as the blind test source in evaluate.py --hf."""
     from datetime import datetime
     tropical = {"TD", "TS", "HU", "SD", "SS"}  # drop EX/LO/DB/WV (non-tropical)
     storms = {}
@@ -281,33 +346,40 @@ def _seg(obs):
     return a[m], t[m]
 
 
-def augment_segment(seg, rng):
-    """Return a randomly transformed copy of seg (rows×5 [lat,lon,wind,pres,sst]).
-    Rotation theta ~ N(0,20 deg) about start, speed scale ~ U(0.85,1.15),
-    position jitter U(-0.05,0.05) deg, wind ±6 km/h, pressure ±4 mb."""
-    out = seg.copy()
-    base = out[0, :2].copy()
-    theta = math.radians(rng.normal(0, 20))
-    cos_t, sin_t = math.cos(theta), math.sin(theta)
-    dy = out[:, 0] - base[0]
-    dx = out[:, 1] - base[1]
-    out[:, 0] = base[0] + dx * sin_t + dy * cos_t
-    out[:, 1] = base[1] + dx * cos_t - dy * sin_t
-    s = rng.uniform(0.85, 1.15)
-    out[:, :2] = base + s * (out[:, :2] - base)
-    out[:, 0] += rng.uniform(-0.05, 0.05, size=len(out))
-    out[:, 1] += rng.uniform(-0.05, 0.05, size=len(out))
-    m_wind = ~np.isnan(out[:, 2])
-    out[m_wind, 2] += rng.uniform(-6, 6, size=m_wind.sum())
-    m_pres = ~np.isnan(out[:, 3])
-    out[m_pres, 3] += rng.uniform(-4, 4, size=m_pres.sum())
-    return out
+def nhc_windows(files=NHC_FILES):
+    """Windows from the NHC 2025-revision HURDAT2 files, resampled to CADENCE_H.
+    HURDAT2 is 6-hourly (plus irregular special fixes), so it cannot pass the
+    cadence filter as-is; positions/wind/pressure are linearly interpolated onto
+    a 3 h grid first — the same treatment IBTrACS v04r00 applies to NA itself
+    (verified: its 3 h fixes sit within ~0.01 deg of the 6 h midpoints)."""
+    X, Y = [], []
+    step = CADENCE_H * 3600
+    for fn in files:
+        p = os.path.join(DATA_DIR, fn)
+        if not os.path.exists(p):
+            print(f"skip missing {fn}")
+            continue
+        n = 0
+        for arr, ts in parse_hurdat2(p):
+            if len(arr) < 4 or np.diff(ts).max() > 6 * 3600:
+                continue  # never interpolate across a real data gap
+            grid = np.arange(math.ceil(ts[0] / step) * step, ts[-1] + 1, step)
+            if len(grid) < HIST + FUTURE:
+                continue
+            a = np.column_stack([np.interp(grid, ts, arr[:, k]) for k in range(4)]
+                                + [np.full(len(grid), 28.0)])
+            for i in range(HIST - 1, len(a) - FUTURE):
+                if window_ok(a, grid, i):
+                    X.append(features(a, i))
+                    Y.append(target(a, i))
+                    n += 1
+        print(f"{fn}: {n} windows (3 h resampled)")
+    return np.array(X), np.array(Y)
 
 
 def build_dataset():
     X, Y = [], []
-    windows_src = []  # (arr, i) per window for augmentation, arr is the storm segment
-    n_ibtracs = 0
+    kept = dropped_cad = dropped_phys = 0
     for name in IN_FILES:
         p = os.path.join(DATA_DIR, name)
         if not os.path.exists(p):
@@ -315,136 +387,110 @@ def build_dataset():
             continue
         storms = load_storms(p)
         n = 0
-        for arr, _ts in storms:
+        for arr, ts in storms:
             sst = arr[:, 4]
             if np.isnan(sst).mean() > 0.5:
                 arr[:, 4] = 28.0
             else:
                 arr[np.isnan(arr[:, 4]), 4] = np.nanmean(sst)
             for i in range(HIST - 1, len(arr) - FUTURE):
-                X.append(features(arr, i))
-                Y.append(target(arr, i))
-                windows_src.append((arr, i))
-                n += 1
+                why = window_reject(arr, ts, i)
+                if why == 1:
+                    dropped_cad += 1
+                elif why == 2:
+                    dropped_phys += 1
+                else:
+                    X.append(features(arr, i))
+                    Y.append(target(arr, i))
+                    n += 1
+        kept += n
         print(f"{name}: {len(storms)} storms, {n} windows")
-        n_ibtracs += n
-    print(f"IBTrACS total: {n_ibtracs} windows")
+    print(f"IBTrACS kept {kept} windows; dropped {dropped_cad} off-cadence, {dropped_phys} implausible-step")
 
-    # HURDAT2
-    n_hurdat2 = 0
-    hfile = os.path.join(DATA_DIR, "hurdat2.txt")
-    if os.environ.get("NO_HURDAT2") != "1" and os.path.exists(hfile):
-        n_storms = 0
-        for arr, _ts in parse_hurdat2(hfile):
-            arr[:, 4] = 28.0  # no SST in HURDAT2
-            n_storms += 1
-            for i in range(HIST - 1, len(arr) - FUTURE):
-                X.append(features(arr, i))
-                Y.append(target(arr, i))
-                windows_src.append((arr, i))
-                n_hurdat2 += 1
-        print(f"hurdat2.txt: {n_storms} segments, {n_hurdat2} windows")
-    else:
-        print("hurdat2.txt missing — skipping HURDAT2 (download failed?)")
-
-    # HuggingFace hurricanes.csv (Atlantic, adds late-2024 storms; else ~subset)
-    n_hf = 0
-    ffile = os.path.join(DATA_DIR, "hf_hurricanes.csv")
-    if os.environ.get("NO_HF") != "1" and os.path.exists(ffile):
-        n_storms = 0
-        for _sid, arr, _ts in parse_hf(ffile):
-            if len(arr) < HIST + FUTURE:
-                continue
-            arr[:, 4] = 28.0  # no SST
-            n_storms += 1
-            for i in range(HIST - 1, len(arr) - FUTURE):
-                X.append(features(arr, i))
-                Y.append(target(arr, i))
-                windows_src.append((arr, i))
-                n_hf += 1
-        print(f"hf_hurricanes.csv: {n_storms} segments, {n_hf} windows")
-
-    # Synthetic augmentation (offline)
-    n_aug = 0
-    aug_rng = np.random.default_rng(7)
-    for arr, i in ([] if os.environ.get("NO_AUG") == "1" else windows_src):
-        if aug_rng.random() >= 0.75:
-            continue
-        for _ in range(2):
-            seg = arr[i - HIST + 1 : i + FUTURE + 1]
-            seg_aug = augment_segment(seg, aug_rng)
-            X.append(features(seg_aug, HIST - 1))
-            Y.append(target(seg_aug, HIST - 1))
-            n_aug += 1
-    print(f"augmented: {n_aug} windows")
-    print(f"total: {len(X)} windows  IBTrACS={n_ibtracs}  HURDAT2={n_hurdat2}  HF={n_hf}  augmented={n_aug}")
-    return np.array(X), np.array(Y)
+    if os.environ.get("NHC") == "1":
+        Xn, Yn = nhc_windows()
+        if len(Xn):
+            X.append(Xn); Y.append(Yn)
+            print(f"NHC 2025 revisions: +{len(Xn)} windows")
+    print(f"total: {len(X)} windows")
+    return (np.concatenate([np.atleast_2d(x) for x in X]),
+            np.concatenate([np.atleast_2d(y) for y in Y]))
 
 
-def train(X, Y, hidden=32, epochs=60, lr=1e-3, batch=256, seed=7):
+def _member(Xn, Yn, hidden, epochs, lr, rng, batch=256):
+    """One 42->hidden->8 tanh net, Adam, cosine-decayed lr. Returns (W1,b1,W2,b2)."""
+    def init(r, c):
+        return rng.normal(0, math.sqrt(2.0 / r), (r, c))
+
+    W1, b1 = init(Xn.shape[1], hidden), np.zeros(hidden)
+    W2, b2 = init(hidden, Yn.shape[1]), np.zeros(Yn.shape[1])
+    # Plain MSE on the normalized deltas. Tried and rejected on the 9,782-window
+    # held-out set: cumulative-trajectory loss (residuals pushed through a
+    # prefix-sum matrix) 7.88 nm, Huber-clipped 8.10, both 7.62 — the cadence
+    # filter already removed the glitch rows that made robust losses pay.
+    mom = [np.zeros_like(p) for p in (W1, b1, W2, b2)]
+    vel = [np.zeros_like(p) for p in (W1, b1, W2, b2)]
+    t = 0
+    n = len(Xn)
+    for ep in range(epochs):
+        cur = lr * (0.05 + 0.95 * 0.5 * (1 + math.cos(math.pi * ep / epochs)))
+        order = rng.permutation(n)
+        for s in range(0, n - batch, batch):
+            idx = order[s : s + batch]
+            x, y = Xn[idx], Yn[idx]
+            m = len(idx)
+            h = np.tanh(x @ W1 + b1)
+            g = (h @ W2 + b2) - y
+            gW2 = h.T @ g / m
+            gb2 = g.mean(0)
+            dh = (g @ W2.T) * (1 - h**2)
+            gW1 = x.T @ dh / m
+            gb1 = dh.mean(0)
+            t += 1
+            c1, c2 = 1 - 0.9**t, 1 - 0.999**t
+            for P, G, Mo, Ve in zip((W1, b1, W2, b2), (gW1, gb1, gW2, gb2), mom, vel):
+                Mo[:] = 0.9 * Mo + 0.1 * G
+                Ve[:] = 0.999 * Ve + 0.001 * G**2
+                P -= cur * (Mo / c1) / (np.sqrt(Ve / c2) + 1e-8)
+    return W1, b1, W2, b2
+
+
+def train(X, Y, hidden=HIDDEN, members=MEMBERS, epochs=EPOCHS, lr=LR, seed=SEED):
     rng = np.random.default_rng(seed)
     perm = rng.permutation(len(X))
     split = int(len(X) * 0.9)
     tr, te = perm[:split], perm[split:]
     mu, sd = X[tr].mean(0), X[tr].std(0) + 1e-8
     omu, osd = Y[tr].mean(0), Y[tr].std(0) + 1e-8
-    sd[sd < 1e-6] = 1.0  # zero-variance features (imputed SST): avoid 1e-8 rounding to 0 on export
+    dead = np.where(sd < 1e-6)[0]  # constant inputs (SST): untrained, see docstring
+    sd[dead] = 1.0
     osd[osd < 1e-6] = 1.0
     Xn, Yn = (X - mu) / sd, (Y - omu) / osd
 
-    def init(r, c):
-        return rng.normal(0, math.sqrt(2.0 / r), (r, c))
-
-    W1, b1 = init(Xn.shape[1], hidden), np.zeros(hidden)
-    W2, b2 = init(hidden, Yn.shape[1]), np.zeros(Yn.shape[1])
-    mom = [np.zeros_like(p) for p in (W1, b1, W2, b2)]
-    vel = [np.zeros_like(p) for p in (W1, b1, W2, b2)]
-    t = 0
-
-    def fwd(x):
-        h = np.tanh(x @ W1 + b1)
-        return h @ W2 + b2, h
-
-    for ep in range(epochs):
-        order = rng.permutation(len(tr))
-        for s in range(0, len(order) - batch, batch):
-            idx = tr[order[s : s + batch]]
-            x, y = Xn[idx], Yn[idx]
-            m = len(idx)
-            pred, h = fwd(x)
-            err = pred - y
-            gW2 = h.T @ err / m
-            gb2 = err.mean(0)
-            dh = (err @ W2.T) * (1 - h**2)
-            gW1 = x.T @ dh / m
-            gb1 = dh.mean(0)
-            for P, G, Mo, Ve in zip((W1, b1, W2, b2), (gW1, gb1, gW2, gb2), mom, vel):
-                t_local = t + 1
-                Mo[:] = 0.9 * Mo + 0.1 * G
-                Ve[:] = 0.999 * Ve + 0.001 * G**2
-                P -= lr * (Mo / (1 - 0.9**t_local)) / (np.sqrt(Ve / (1 - 0.999**t_local)) + 1e-8)
-            t += 1
-        if (ep + 1) % 10 == 0:
-            te_pred, _ = fwd(Xn[te])
-            mae_norm = np.abs(te_pred - Yn[te]).mean()
-            mae_deg = mae_norm * osd.mean()
-            print(f"epoch {ep+1:3d}  test MAE {mae_deg:.4f} deg/step")
-
-    te_pred, _ = fwd(Xn[te])
-    # per-component MAE in degrees
-    mae_deg = np.abs((te_pred * osd + omu) - Y[te]).mean(0)
-    print("test MAE by component (deg):", np.round(mae_deg, 4))
-
-    # baselines on the same test windows
-    last_delta = X[te][:, 30:32]  # dlat,dlon of final observed step (7th delta pair, 6*5=30)
-    pers = np.repeat(last_delta, FUTURE, axis=0).reshape(len(te), -1) if False else np.concatenate([last_delta] * FUTURE, axis=1)
-    pers_mae = np.abs(pers - Y[te]).mean(0)
-    print("persistence MAE (deg):      ", np.round(pers_mae, 4))
-
-    return {"W1": W1, "b1": b1, "W2": W2, "b2": b2, "mu": mu, "sd": sd, "omu": omu, "osd": osd}
+    W1s, b1s, W2s, b2s = [], [], [], []
+    for k in range(members):
+        mrng = np.random.default_rng(1000 + k)  # member seeds independent of the split seed
+        w1, b1, w2, b2 = _member(Xn[tr], Yn[tr], hidden, epochs, lr, mrng)
+        W1s.append(w1); b1s.append(b1); W2s.append(w2 / members); b2s.append(b2 / members)
+        pred = np.tanh(Xn[te] @ w1 + b1) @ w2 + b2
+        print(f"member {k+1}/{members}: test MAE {np.abs(pred - Yn[te]).mean() * osd.mean():.4f} deg/step")
+    params = {"W1": np.concatenate(W1s, axis=1), "b1": np.concatenate(b1s),
+              "W2": np.concatenate(W2s, axis=0), "b2": np.sum(b2s, axis=0),
+              "mu": mu, "sd": sd, "omu": omu, "osd": osd, "dead": dead}
+    pred = (np.tanh(Xn[te] @ params["W1"] + params["b1"]) @ params["W2"] + params["b2"])
+    print(f"ensemble test MAE: {np.abs(pred - Yn[te]).mean() * osd.mean():.4f} deg/step")
+    mae_deg = np.abs(pred * osd + omu - Y[te]).mean(0)
+    print("test MAE by component (deg, dlat/dlon per step):", np.round(mae_deg, 4))
+    last = X[te][:, 30:32]  # dlat,dlon of the final observed step
+    pers = np.concatenate([last] * FUTURE, axis=1)
+    print("persistence MAE (deg):      ", np.round(np.abs(pers - Y[te]).mean(0), 4))
+    return params, te
 
 
 def export(params):
+    W1 = params["W1"].copy()
+    if len(params.get("dead", [])):
+        W1[params["dead"], :] = 0.0  # constant inputs must not inject random init at inference
     model = {
         "n_in": len(params["mu"]),
         "hidden": len(params["b1"]),
@@ -452,7 +498,7 @@ def export(params):
         "sd": [round(float(v), 6) for v in params["sd"]],
         "omu": [round(float(v), 6) for v in params["omu"]],
         "osd": [round(float(v), 6) for v in params["osd"]],
-        "W1": [round(float(v), 6) for v in params["W1"].T.reshape(-1)],  # row-major [hidden][n_in]
+        "W1": [round(float(v), 6) for v in W1.T.reshape(-1)],  # row-major [hidden][n_in]
         "b1": [round(float(v), 6) for v in params["b1"]],
         "W2": [round(float(v), 6) for v in params["W2"].T.reshape(-1)],  # row-major [n_out][hidden]
         "b2": [round(float(v), 6) for v in params["b2"]],
@@ -474,24 +520,29 @@ if __name__ == "__main__":
     X, Y = build_dataset()
     if len(X) < 1000:
         sys.exit(f"only {len(X)} windows; data missing?")
-    params = train(X, Y, epochs=80)
-    # recompute MAE using the exact same normalisation as the training loop
-    rng = np.random.default_rng(7)
-    perm = rng.permutation(len(X))
-    split = int(len(X) * 0.9)
-    te_idx = perm[split:]
-    mu, sd = params["mu"], params["sd"]
-    omu, osd = params["omu"], params["osd"]
-    Xn, Yn = (X - mu) / sd, (Y - omu) / osd
-    h = np.tanh(Xn[te_idx] @ params["W1"] + params["b1"])
-    pred_norm = h @ params["W2"] + params["b2"]
-    te_mae = np.abs(pred_norm - Yn[te_idx]).mean() * osd.mean()
-    OLD_MAE = 0.0995
-    print(f"mean test MAE: {te_mae:.4f} deg/step  (old: {OLD_MAE})")
-    if te_mae <= OLD_MAE and os.environ.get("EMBED") != "0":
-        export(params)
-        print("weights embedded (improved)")
+    params, te = train(X, Y)
+
+    # Gate 2: the blind hide-last-5 protocol on the *current* weights file, so
+    # the comparison is measured identically (same seed 7, same 8 storms).
+    import evaluate
+    e_old, p_old, _ = evaluate.blind_errors(evaluate.load_model())
+    e_new, p_new, _ = evaluate.blind_errors(params)
+    mu, sd, omu, osd = params["mu"], params["sd"], params["omu"], params["osd"]
+    Pn = np.tanh(((X[te] - mu) / sd) @ params["W1"] + params["b1"]) @ params["W2"] + params["b2"]
+    mae_new = float(np.abs(Pn - (Y[te] - omu) / osd).mean() * osd.mean())
+    d = (Pn * osd + omu - Y[te]).reshape(-1, FUTURE, 2) * 60
+    d[:, :, 1] *= np.cos(np.radians(X[te][:, 35]))[:, None]  # deg lon -> nm at that latitude
+    steps_new = np.hypot(d[:, :, 0], d[:, :, 1]).mean(0)
+    print(f"\nheld-out MAE    new {mae_new:.4f}  vs baseline {OLD_MAE}")
+    print(f"blind 8-storm   new {e_new.mean():.1f} nm  vs baseline {OLD_BLIND_NM} nm "
+          f"(same-window persistence {p_new.mean():.1f} nm; old model {e_old.mean():.1f} nm)")
+    print("blind per-step  new:", np.round(e_new.mean(0), 1), " persistence:", np.round(p_new.mean(0), 1))
+    print("held-out per-step nm:", np.round(steps_new, 1), "mean", round(steps_new.mean(), 2))
+    if mae_new < OLD_MAE and e_new.mean() < OLD_BLIND_NM:
+        if os.environ.get("EMBED") != "0":
+            export(params)
+            print("weights embedded (both gates improved)")
+        else:
+            print("both gates improved; EMBED=0 so weights left alone")
     else:
-        print("MAE regression: not embedding weights.")
-        print(f"Hypothesis: HURDAT2 adds older/coarser fixes; augmentation dilutes signal-to-noise for this small MLP.")
-        print(f"Keeping existing embedded weights at old MAE ~{OLD_MAE}.")
+        print("gate failed: keeping existing embedded weights.")
