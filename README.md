@@ -10,7 +10,7 @@ python3 hurricane_tracker.py
 
 Browser opens at `http://127.0.0.1:<port>/`. Needs only `python3` (stdlib). No internet, no installs. Optional port argument: `python3 hurricane_tracker.py 8000`.
 
-Self-test: open `http://127.0.0.1:<port>/?selftest` — expect `SELFTEST OK 24`.
+Self-test: open `http://127.0.0.1:<port>/?selftest` — expect `SELFTEST OK 27` (`SELFTEST OK 30` with `&eval=test_storm_1.csv`, which adds the real-storm injection checks).
 
 ## Files
 
@@ -21,7 +21,7 @@ Self-test: open `http://127.0.0.1:<port>/?selftest` — expect `SELFTEST OK 24`.
 | `data/` | IBTrACS v04r00 best-track CSVs, all six basins (NA/EP/WP/NI/SI/SP, from NOAA NCEI). Not needed at the venue. |
 | `make_sample_map.py` | Dev tool: generates practice hurricane maps (satellite-style, 1° graticule, known eye truth). Needs Pillow. |
 | `sample_map_*.png` | Two ready practice maps: eye at **18°28'N 153°11'W** (manual example) and **19°19'N 154°42'W**. |
-| `evaluate.py` | Dev tool: real-storm blind test — hides the last 5 points of 8 random real tracks, feeds the first 8 to the model, prints forecast-vs-truth error. Writes the 8-row test CSVs. |
+| `evaluate.py` | Dev tool: real-storm blind test — hides the last 5 points of 8 random real tracks, feeds the first 8 to the model, prints forecast-vs-truth error against persistence on the **same** windows. `--n N` widens the sample, `--hf` tests storms absent from the training data. Writes the 8-row test CSVs. |
 | `nasa_data.py` | Dev tool: enriches the eval CSVs with NASA weather — MERRA-2 reanalysis (T2M, WS50M, PS, precip) via the NASA POWER API + NASA MUR SST via ERDDAP where reachable. |
 | `eval_data/` | 8 real-storm test CSVs (8 points each, true timestamps, MERRA-2/SST columns in `*_nasa.csv`). |
 
@@ -32,7 +32,9 @@ python3 evaluate.py     # hide last 5 points of 8 real tracks, predict 4, compar
 python3 nasa_data.py    # add NASA weather columns to the eval CSVs (needs internet)
 ```
 
-Measured on held-out real tracks (current model): mean forecast error ~**4-8 nm on step 1 → 20-50 nm on step 4** (24 h of 6 h cadence); persistence baseline is 24.4 nm mean vs the model's 19.9 nm. Load `eval_data/test_storm_1.csv` in tab 2 → run tab 3 → compare F1-F4 with the table `evaluate.py` prints.
+Measured on held-out real tracks (current model, 3 h steps so F1-F4 = 3/6/9/12 h): **F1 2.7 · F2 8.8 · F3 18.5 · F4 32.0 nm**, mean **15.5 nm** vs same-window persistence **18.4 nm**. On a 200-storm sample (`evaluate.py 7 --n 200`): model **14.5 nm**, persistence **20.1 nm**, and the previous weights scored 17.9 nm there. Model wins every step. Load `eval_data/test_storm_1.csv` in tab 2 → run tab 3 → compare F1-F4 with the table `evaluate.py` prints.
+
+Known weak spot: `evaluate.py --hf` (32 Atlantic storms missing from the IBTrACS copy on disk, 6 h cadence, many pre-1950 fixes) puts the model at **83 nm** vs persistence **73 nm** where the previous weights reached 71 nm. Two pre-satellite storms (AL041947, AL091945) carry most of that gap: the cleaner 3 h training set no longer contains steps that wild, so a bad input fix extrapolates further. Treat the 3 h figure as the honest expectation for competition-style data.
 
 ## Practice
 
@@ -40,9 +42,9 @@ Load `sample_map_18-28N_153-11W.png` into tab 1: calibrate on the white grid lin
 
 ## Model story (for judges)
 
-Expert path-prediction model: MLP (42 inputs → 32 tanh → 8 outputs) trained on ~145k real window samples from NOAA NCEI IBTrACS v04r00 best-track data, all six ocean basins (Atlantic, E/CPac, W Pacific, N/S Indian, S Pacific), tropical + subtropical stages. Input = the 8 given points as per-step deltas of position/wind/pressure + current state. Output = next 4 positions at the data cadence. Runs fully offline inside the app; the app also auto-writes the data-grounded prompt that describes the graphic.
+Expert path-prediction model: MLP (42 inputs → 384 tanh → 8 outputs, four independent 96-unit nets trained on the same split and averaged inside the one hidden layer) trained on **90,002** real windows from NOAA NCEI IBTrACS v04r00 best-track data, all six ocean basins (Atlantic, E/CPac, W Pacific, N/S Indian, S Pacific), tropical + subtropical stages. Only windows whose 11 steps are exactly 3 h apart and physically plausible are used — the app has no step-size input, so a uniform cadence is required. Input = the 8 given points as per-step deltas of position/wind/pressure + current state. Output = next 4 positions at the data cadence (3 h). Runs fully offline inside the app; the app also auto-writes the data-grounded prompt that describes the graphic.
 
-Held-out test MAE per forecast step (degrees): **0.052 / 0.066 / 0.082 / 0.100** (lat) and 0.104 / 0.125 / 0.118 / 0.143 (lon) — better than the persistence baseline on every component. 1° lat ≈ 111 km, so step-4 error ≈ 11–16 km, comparable to real NHC 24 h guidance at a fraction of the size (16 KB of weights).
+Held-out test MAE per forecast step (degrees): **0.030 / 0.035 / 0.057 / 0.069** (lat) and 0.085 / 0.100 / 0.101 / 0.121 (lon), mean **0.075 deg/step** — better than the persistence baseline (0.046 / 0.055 / 0.080 / 0.096 lat, 0.103 / 0.123 / 0.120 / 0.147 lon) on every component. 1° lat ≈ 111 km, so step-4 error ≈ 11–19 km, comparable to real NHC guidance at a fraction of the size (168 KB of weights, no network).
 
 ## Competition-day workflow (15 min)
 
