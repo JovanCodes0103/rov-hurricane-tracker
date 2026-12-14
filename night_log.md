@@ -227,3 +227,59 @@ the number.) In-sample 19.3nm < unseen ~60-71nm, expected: out-of-distribution
 drift. Demo relevance: competition sheet is modern + cadence-matched data,
 the 2024-era row is the honest expectation. selftest untouched (app code
 unchanged, still 27/27).
+## 08:40-11:50 — Model audit + retrain (weights replaced, both gates green)
+
+**Two facts that reframed everything.**
+
+1. **The IBTrACS files on disk are 3-hourly, not 6-hourly.** 96,335 of 97,817
+   windows have 3 h steps; strictly-6 h windows: **zero**. So F1-F4 = 3/6/9/12 h,
+   and the feared 2 h-vs-6 h cadence mismatch is really 2 h-vs-3 h (1.5x, not 3x).
+   The 3 h NA fixes are themselves interpolated from 6 h HURDAT2 fixes (checked
+   against LAURA 2020: within ~0.01 deg of the 6 h midpoints).
+2. **evaluate.py compared model and persistence on different storms.** One RNG
+   drove both loops, and the second shuffle started after the first loop had
+   consumed random state. Same-window persistence for the 8 protocol storms is
+   **18.4 nm**, not 24.4 — the old model (19.3) was *losing* to persistence on
+   F3/F4 (23.1/39.2 vs 21.7/36.5). Fixed in ca275da.
+
+**Weight/feature audit.** Embedded JSON finite, lengths exact, `load_model`
+reshape correct (row-major `[hidden][n_in]`), `evaluate.predict` matches the app
+JS to 7e-15 deg. Real defects found:
+* **SST columns were random weights.** IBTrACS has no SST, so features 4/9/14/
+  19/24/29/34/39 are constant → zero gradient → W1 rows never left their init.
+  Typing SST 31.5 °C (or loading a `*_nasa.csv`) moved the forecast 24-41 nm.
+  export() now zeroes those rows; identical output at SST blank/28.
+* **Unfixable without JS:** missing pressure → `num("")=NaN` → silent blank
+  forecast; `-999` (HURDAT2 convention) → 22 nm nudge at F4. Flagged for the app.
+
+**Ablation, all on the fixed 9,782-window held-out split (mean radial nm/step;
+old model 8.93, persistence 9.61):**
+
+| change | held-out nm | held-out MAE deg |
+|---|---|---|
+| baseline 42→32→8, 80 ep, const lr 1e-3, mixed cadence | 8.93 | 0.0992 |
+| + strict 3 h cadence filter (−7,810 windows) | 8.36 | 0.0925 |
+| + step sanity filter (>3.5 deg/step) | 8.13 | 0.0900 |
+| + 64 units, 400 ep, cosine lr 2e-3 | 8.00 | 0.0886 |
+| + Huber clip | 8.10 | — |
+| + cumulative-trajectory loss | 8.25 | — |
+| + 4×64 ensemble in one hidden layer | 7.79 | 0.0862 |
+| + 4×96 ensemble (**shipped**) | **7.62** | **0.0752** |
+| + merge NHC 2025 revisions resampled to 3 h | 7.93 | worse, off |
+| hidden 128 single / glorot / input clip / cos-lat loss | 8.6-8.8 | no gain |
+
+Cumulative loss and Huber were worth ~0.5 nm on the *mixed*-cadence data and
+nothing once the cadence filter removed the glitch rows — deleted rather than
+kept as options. The ensemble is exact under the app's single-layer loop: W2 is
+divided by MEMBERS before concatenating, so the JS averages the members for free.
+
+**Result.** Blind protocol (seed 7): **15.5 nm** vs 19.3 gate, per-step
+2.7/8.8/18.5/32.0, wins persistence (18.4) every step. 200-storm sample:
+**14.5** vs old 17.9, persistence 20.1. Held-out MAE 0.0752 < 0.0992.
+Selftest 27/27 (30/30 with `?eval=`), `node --check` clean. Weights 168 KB.
+
+**Cost, stated honestly:** `--hf` unseen set regressed 71.1 → 83.4 nm
+(persistence 73.4). Two pre-1950 storms (AL041947 425→649, AL091945 83→145)
+carry most of it: the cleaned 3 h set contains no steps that wild, so noisy
+6 h inputs extrapolate further. That set is 6 h-cadence, pre-satellite-heavy,
+n=32 — the opposite of the competition sheet. Documented in README.
