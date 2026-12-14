@@ -101,6 +101,12 @@ def write_csv(path, seg, times):
                         f"{round(row[2])} km/h", f"{round(row[3])} mb"])
 
 
+def _norm_name(n):
+    # IBTrACS says NOT_NAMED, HF says UNNAMED: one token, or unnamed storms leak into "unseen"
+    n = n.strip().upper()
+    return "UNNAMED" if n in ("NOT_NAMED", "UNNAMED") else n
+
+
 def ibtracs_names():
     """(NAME.upper(), str(YEAR)) for every named storm in the on-disk IBTrACS
     copy. HF storm SIDs (AL022024) can't be matched to IBTrACS v04r00 SIDs
@@ -119,7 +125,7 @@ def ibtracs_names():
                 continue
             for row in rd:
                 if row and len(row) > max(iN, iS) and row[iN].strip():
-                    names.add((row[iN].strip().upper(), row[iS].strip()))
+                    names.add((_norm_name(row[iN]), row[iS].strip()))
     return names
 
 
@@ -140,7 +146,7 @@ def hf_blind(model, n=8):
     by_sid = {}
     with open(ffile, newline="", encoding="utf-8", errors="replace") as f:
         for r in csv.DictReader(f):
-            key = (r["storm_name"].strip().upper(), r["storm_year"].strip())
+            key = (_norm_name(r["storm_name"]), r["storm_year"].strip())
             if r["storm_id"].strip() not in by_sid and r["storm_name"].strip():
                 by_sid[r["storm_id"].strip()] = key
     unseen = [(sid, a, t) for sid, a, t in raw
@@ -152,12 +158,31 @@ def hf_blind(model, n=8):
     os.makedirs(OUT_DIR, exist_ok=True)
 
     tot_err, tot_pers = [], []
-    for idx, (sid, arr, ts) in enumerate(unseen[:n]):
-        i = rng.randint(HIST - 1, len(arr) - FUT - 1)
+    picked = 0
+    for sid, arr, ts in unseen:
+        if picked >= n:
+            break
+        # training is strict 3 h: only uniform-cadence windows are a fair test
+        cand = []
+        for i in range(HIST - 1, len(arr) - FUT):
+            gaps = np.diff(ts[i - HIST + 1 : i + FUT + 1]) / 3600.0
+            if np.abs(gaps - gaps[0]).max() < 1e-6:
+                cand.append(i)
+        if not cand:
+            continue
+        picked += 1
+        i = cand[rng.randrange(len(cand))]
+        g = (ts[i] - ts[i - 1]) / 3600.0  # native cadence, hours
         seg = arr[i - HIST + 1 : i + 1 + FUT]
         tseg = ts[i - HIST + 1 : i + 1 + FUT]
         first, truth = list(seg[:HIST]), list(seg[HIST:])
-        fc = predict(model, first)
+        # model deltas are per 3 h: rescale to the native gap (persistence already native)
+        fc, la, lo, pla, plo = [], first[-1][0], first[-1][1], first[-1][0], first[-1][1]
+        for p in predict(model, first):
+            la += (p[0] - pla) * g / 3.0
+            lo += (p[1] - plo) * g / 3.0
+            fc.append((la, lo))
+            pla, plo = p
         dLa, dLo = first[-1][0] - first[-2][0], first[-1][1] - first[-2][1]
         errs = [nm(p, t) for p, t in zip(fc, truth)]
         pers = []
@@ -167,7 +192,7 @@ def hf_blind(model, n=8):
             pers.append(nm((la, lo), t[:2]))
         tot_err += errs
         tot_pers += pers
-        print(f"\n=== HF {sid} (window @ {arr[i-1,0]:.2f}N {arr[i-1,1]:.2f}E) ===")
+        print(f"\n=== HF {sid} (native {g:g} h steps, window @ {arr[i-1,0]:.2f}N {arr[i-1,1]:.2f}E) ===")
         print(f"{'step':<5}{'truth lat':<11}{'fc lat':<11}{'err nm':<8}{'truth lon':<11}{'fc lon':<11}")
         for k, t in enumerate(truth):
             print(f"F{k+1:<4}{t[0]:<11.3f}{fc[k][0]:<11.3f}{errs[k]:<8.1f}{t[1]:<11.3f}{fc[k][1]:<11.3f}")
