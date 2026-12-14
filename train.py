@@ -237,7 +237,7 @@ def parse_hf(path):
     """Parse the HuggingFace EduDevCommons hurricanes.csv (Atlantic best-track,
     re-tabulated HURDAT2). Columns latitude/longitude already signed decimal
     degrees; max_wind_kmh km/h; min_pressure_mb may be blank (56%: pre-1900s).
-    Yields (arr, times) segments like parse_hurdat2. Adds late-2024 storms
+    Yields (sid, arr, times) segments like parse_hurdat2. Adds late-2024 storms
     missing from the IBTrACS copy on disk; otherwise near-subset of IBTrACS NA."""
     from datetime import datetime
     tropical = {"TD", "TS", "HU", "SD", "SS"}  # drop EX/LO/DB/WV (non-tropical)
@@ -258,7 +258,7 @@ def parse_hf(path):
                 wind = np.nan
             pres = fnum(r["min_pressure_mb"])  # blank -> nan; filtered per-segment below
             storms.setdefault(r["storm_id"].strip(), []).append((t, lat, lon, wind, pres, 0.0))
-    for obs in storms.values():
+    for sid, obs in storms.items():
         obs.sort(key=lambda o: o[0])
         seg = [obs[0]]
         for o in obs[1:]:
@@ -266,10 +266,12 @@ def parse_hf(path):
                 seg.append(o)
             else:
                 if len(seg) >= HIST + FUTURE:
-                    yield _seg(seg)
+                    a, t = _seg(seg)
+                    yield sid, a, t
                 seg = [o]
         if len(seg) >= HIST + FUTURE:
-            yield _seg(seg)
+            a, t = _seg(seg)
+            yield sid, a, t
 
 
 def _seg(obs):
@@ -350,7 +352,7 @@ def build_dataset():
     ffile = os.path.join(DATA_DIR, "hf_hurricanes.csv")
     if os.environ.get("NO_HF") != "1" and os.path.exists(ffile):
         n_storms = 0
-        for arr, _ts in parse_hf(ffile):
+        for _sid, arr, _ts in parse_hf(ffile):
             if len(arr) < HIST + FUTURE:
                 continue
             arr[:, 4] = 28.0  # no SST
