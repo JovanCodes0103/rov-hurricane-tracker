@@ -31,6 +31,8 @@ def load_model():
     src = open(APP_FILE, encoding="utf-8").read()
     blob = re.search(r"/\*MODEL_JSON_START\*/(.*?)/\*MODEL_JSON_END\*/", src, re.S).group(1)
     M = json.loads(blob)
+    assert len(M["W1"]) == M["hidden"] * M["n_in"] and len(M["W2"]) == len(M["osd"]) * M["hidden"]
+    assert all(np.isfinite(M[k]).all() for k in ("mu", "sd", "W1", "b1", "W2", "b2")) and min(M["sd"]) > 0
     return {
         "W1": np.array(M["W1"]).reshape(M["hidden"], M["n_in"]).T,  # (n_in, hidden) for x @ W1
         "b1": np.array(M["b1"]),
@@ -177,60 +179,63 @@ def hf_blind(model, n=8):
     print(f"\nPractice CSVs written to {OUT_DIR}/test_storm_hf_*.csv (load into tab 2; run tab 3 model)")
 
 
-def main():
-    if len(sys.argv) > 1 and sys.argv[1] == "--hf":
-        hf_blind(load_model())
-        return
+def blind_errors(model, seed=7, n=8):
+    """Hide-last-5 blind test on n real IBTrACS windows (the evaluate.py protocol).
+    Returns (errs, pers, wins): errs/pers are (n, FUT) nm arrays on the SAME
+    windows (model and persistence must be compared on identical storms), wins
+    holds the per-window detail for printing. Also used as train.py's embed gate."""
     storms = []
     for name in train.IN_FILES:
         for arr, ts in train.load_storms(os.path.join(train.DATA_DIR, name)):
             if len(arr) >= HIST + FUT + 1:
                 storms.append((name, arr, ts))
-    rng = random.Random(int(sys.argv[1]) if len(sys.argv) > 1 else 7)
+    rng = random.Random(seed)
     rng.shuffle(storms)
-    os.makedirs(OUT_DIR, exist_ok=True)
-    model = load_model()
-    tot_err, tot_pers = [], []
-    for idx, (file, arr, ts) in enumerate(storms[:8]):
+    errs, pers, wins = [], [], []
+    for idx, (file, arr, ts) in enumerate(storms[:n]):
         i = rng.randint(HIST - 1, len(arr) - FUT - 1)  # window covers i-HIST+1 .. i+FUT
         seg = arr[i - HIST + 1 : i + 1 + FUT]  # 8+5 rows
         tseg = ts[i - HIST + 1 : i + 1 + FUT]
-        first = list(seg[:HIST])
-        truth = list(seg[HIST:])
+        first, truth = list(seg[:HIST]), list(seg[HIST:])
         fc = predict(model, first)
-        pers_lat, pers_lon = first[-1][0] - first[-2][0], first[-1][1] - first[-2][1]
-        errs = [nm(p, t) for p, t in zip(fc, truth)]
-        tot_err += errs
+        errs.append([nm(p, t) for p, t in zip(fc, truth)])
+        dLa, dLo = first[-1][0] - first[-2][0], first[-1][1] - first[-2][1]
+        la, lo = first[-1][:2]
+        pp = []
+        for t in truth:
+            la, lo = la + dLa, lo + dLo
+            pp.append(nm((la, lo), t[:2]))
+        pers.append(pp)
+        wins.append((file, arr, i, first, truth, fc, tseg))
+    return np.array(errs), np.array(pers), wins
+
+
+def main():
+    args = sys.argv[1:]
+    if "--hf" in args:
+        hf_blind(load_model())
+        return
+    n = 8
+    if "--n" in args:  # --n N: larger sample for a stable estimate (default 8 = the protocol)
+        k = args.index("--n")
+        n = int(args[k + 1])
+        args = args[:k] + args[k + 2:]
+    seed = int(args[0]) if args else 7
+    os.makedirs(OUT_DIR, exist_ok=True)
+    model = load_model()
+    err, p, wins = blind_errors(model, seed, n)
+    for idx, (file, arr, i, first, truth, fc, tseg) in enumerate(wins):
         print(f"\n=== {file.split('_')[1][:2]} storm {idx+1} (window @ {arr[i-1,0]:.2f}N {arr[i-1,1]:.2f}E) ===")
         print(f"{'step':<5}{'truth lat':<11}{'fc lat':<11}{'err nm':<8}{'truth lon':<11}{'fc lon':<11}")
         for k, t in enumerate(truth):
-            e = errs[k]
+            e = err[idx, k]
             print(f"F{k+1:<4}{t[0]:<11.3f}{fc[k][0]:<11.3f}{e:<8.1f}{t[1]:<11.3f}{fc[k][1]:<11.3f}")
         write_csv(os.path.join(OUT_DIR, f"test_storm_{idx+1}.csv"), first, tseg[:HIST])
-    err = np.array(tot_err)
     print(f"\nMEAN forecast error per step: {err.mean():.1f} nm ({err.mean()/60:.2f} deg)")
     print(f"max: {err.max():.1f} nm")
-
-    # persistence baseline on the same segments
-    storms2 = []
-    for name in train.IN_FILES:
-        for arr, ts in train.load_storms(os.path.join(train.DATA_DIR, name)):
-            if len(arr) >= HIST + FUT + 1:
-                storms2.append((name, arr, ts))
-    rng.shuffle(storms2)
-    perr = []
-    for idx, (file, arr, ts) in enumerate(storms2[:8]):
-        i = rng.randint(HIST - 1, len(arr) - FUT - 1)  # window covers i-HIST+1 .. i+FUT
-        seg = arr[i - HIST + 1 : i + 1 + FUT]
-        first = seg[:HIST]
-        truth = seg[HIST:]
-        dLa, dLo = first[-1][0] - first[-2][0], first[-1][1] - first[-2][1]
-        la, lo = first[-1][:2]
-        for k, t in enumerate(truth):
-            la, lo = la + dLa, lo + dLo
-            perr.append(nm((la, lo), t[:2]))
-    p = np.array(perr)
-    print(f"persistence MEAN error per step: {p.mean():.1f} nm ({p.mean()/60:.3f} deg)")
+    print("per-step mean nm  model:      " + "  ".join(f"F{k+1} {err[:,k].mean():.1f}" for k in range(FUT)))
+    print("per-step mean nm  persistence:" + "  ".join(f"F{k+1} {p[:,k].mean():.1f}" for k in range(FUT)))
+    print(f"persistence MEAN error per step (same windows): {p.mean():.1f} nm ({p.mean()/60:.3f} deg)")
     print(f"\nCSVs written to {OUT_DIR}/ (load into tab 2; run tab 3 model, compare with the table above)")
 
 
