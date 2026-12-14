@@ -119,7 +119,7 @@ def load_storms(path):
         sys.exit(f"{path}: unexpected header, cannot find SID/LAT/LON")
 
     tropical = {"TD", "TS", "HU", "ST", "TY", "SD", "SS"}
-    from datetime import datetime
+    from datetime import datetime, timezone
 
     for row in rows:
         sid = row[c_sid]
@@ -131,7 +131,8 @@ def load_storms(path):
             continue
         ts = row[c_time].strip() if c_time is not None and c_time < len(row) else ""
         try:
-            t = datetime.strptime(ts, "%Y-%m-%d %H:%M:%S").timestamp()
+            # ISO_TIME is UTC: naive .timestamp() would assume the local TZ
+            t = datetime.strptime(ts, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
         except ValueError:
             continue
         lat = fnum(row[c_lat]) if c_lat is not None and c_lat < len(row) else np.nan
@@ -215,7 +216,7 @@ def window_ok(arr, ts, i):
 def parse_hurdat2(path):
     """Parse HURDAT2 best-track, yield (arr, times) per storm segment with <=12h gaps.
     arr: n×5 [lat, lon, wind_kmh, pres_mb, sst]. sst always 0; imputed later."""
-    from datetime import datetime
+    from datetime import datetime, timezone
     non_tropical = {"EX", "SD", "SS", "LO", "WV", "DB"}
 
     with open(path, encoding="utf-8", errors="replace") as f:
@@ -259,7 +260,7 @@ def parse_hurdat2(path):
                     ds, ts = flds[0], flds[1]
                     dt_obj = datetime(int(ds[:4]), int(ds[4:6]), int(ds[6:8]),
                                       int(ts[:2]), int(ts[2:4]))
-                    t = dt_obj.timestamp()
+                    t = dt_obj.replace(tzinfo=timezone.utc).timestamp()  # HURDAT2 times are UTC
                 except (ValueError, IndexError):
                     continue
                 wind = fnum(flds[6])
@@ -304,7 +305,7 @@ def parse_hf(path):
     missing from the IBTrACS copy on disk; otherwise near-subset of IBTrACS NA.
     Training use measured WORSE (0.0470 vs 0.0387 deg on a fixed held-out set);
     keep it as the blind test source in evaluate.py --hf."""
-    from datetime import datetime
+    from datetime import datetime, timezone
     tropical = {"TD", "TS", "HU", "SD", "SS"}  # drop EX/LO/DB/WV (non-tropical)
     storms = {}
     with open(path, newline="", encoding="utf-8", errors="replace") as f:
@@ -315,7 +316,7 @@ def parse_hf(path):
             if math.isnan(lat) or math.isnan(lon) or abs(lat) > 90 or abs(lon) > 180:
                 continue
             try:
-                t = datetime.strptime(r["record_time_utc"].strip(), "%Y-%m-%d %H:%M").timestamp()
+                t = datetime.strptime(r["record_time_utc"].strip(), "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc).timestamp()
             except ValueError:
                 continue
             wind = fnum(r["max_wind_kmh"])
@@ -526,20 +527,29 @@ if __name__ == "__main__":
     # the comparison is measured identically (same seed 7, same 8 storms).
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I drops cwd
     import evaluate
-    e_old, p_old, _ = evaluate.blind_errors(evaluate.load_model())
     e_new, p_new, _ = evaluate.blind_errors(params)
     mu, sd, omu, osd = params["mu"], params["sd"], params["omu"], params["osd"]
     Pn = np.tanh(((X[te] - mu) / sd) @ params["W1"] + params["b1"]) @ params["W2"] + params["b2"]
     mae_new = float(np.abs(Pn - (Y[te] - omu) / osd).mean() * osd.mean())
+    # measure the OLD embedded model on the SAME split; OLD_* constants are only
+    # a fallback for a weights-less file (hardcoded baselines drift with the data)
+    try:
+        old = evaluate.load_model()
+        e_old, p_old, _ = evaluate.blind_errors(old)
+        Po = np.tanh(((X[te] - old["mu"]) / old["sd"]) @ old["W1"] + old["b1"]) @ old["W2"] + old["b2"]
+        mae_old = float(np.abs(Po - (Y[te] - old["omu"]) / old["osd"]).mean() * old["osd"].mean())
+        blind_old = float(e_old.mean())
+    except Exception:
+        mae_old, blind_old = OLD_MAE, OLD_BLIND_NM
     d = (Pn * osd + omu - Y[te]).reshape(-1, FUTURE, 2) * 60
     d[:, :, 1] *= np.cos(np.radians(X[te][:, 35]))[:, None]  # deg lon -> nm at that latitude
     steps_new = np.hypot(d[:, :, 0], d[:, :, 1]).mean(0)
-    print(f"\nheld-out MAE    new {mae_new:.4f}  vs baseline {OLD_MAE}")
-    print(f"blind 8-storm   new {e_new.mean():.1f} nm  vs baseline {OLD_BLIND_NM} nm "
-          f"(same-window persistence {p_new.mean():.1f} nm; old model {e_old.mean():.1f} nm)")
+    print(f"\nheld-out MAE    new {mae_new:.4f}  vs old {mae_old:.4f}")
+    print(f"blind 8-storm   new {e_new.mean():.1f} nm  vs old {blind_old:.1f} nm "
+          f"(same-window persistence {p_new.mean():.1f} nm)")
     print("blind per-step  new:", np.round(e_new.mean(0), 1), " persistence:", np.round(p_new.mean(0), 1))
     print("held-out per-step nm:", np.round(steps_new, 1), "mean", round(steps_new.mean(), 2))
-    if mae_new < OLD_MAE and e_new.mean() < OLD_BLIND_NM:
+    if mae_new < mae_old and e_new.mean() < blind_old:
         if os.environ.get("EMBED") != "0":
             export(params)
             print("weights embedded (both gates improved)")
