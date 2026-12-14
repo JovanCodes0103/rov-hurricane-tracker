@@ -201,3 +201,29 @@ is already data-saturated at 97k all-basin windows. Loader kept (MAE gate
 blocks embed) for future tuning. Real levers: (1) cadence feature (2h vs 6h —
 still the top one, a demo risk), (2) bigger model with cleaner high-density
 data. NOT more same-region best-track.
+
+## HF as TEST set (user: "use new data to test") — commit a8f6adf
+
+HF's right use is testing, not training. `evaluate.py --hf` blind-tests the
+embedded model on HF storms genuinely absent from IBTrACS training. Key trap:
+SID schemes differ (HF `AL022024` vs IBTrACS v04r00 `1851175N26270`) — the
+first filter matched nothing and "unseen" was 1561 (all of HF). Dedup by
+**(name, year)** instead → 32 truly-unseen named storms (14 from 2024:
+BERYL/DEBBY/ERNESTO/FRANCINE/GORDON/HELENE/ISAAC/JOYCE/KIRK/LESLIE/MILTON/
+OSCAR/RAFAEL/SARA, all after my IBTrACS vintage). parse_hf now yields
+(sid, arr, times).
+
+Full sweep (all 32, seed 11, hide 5 / feed 8 / predict 4):
+
+| pool | n | model nm/step | persistence | delta |
+|---|---|---|---|---|
+| ALL unseen | 32 | 71.1 | 88.1 | -19% |
+| 2024-era | 14 | 57.2 | 70.6 | -19% |
+| pre-2024 | 18 | 60.0 | 72.2 | -17% |
+
+Model beats persistence on genuinely-novel storms, every pool. (An early
+8-storm sub-sample showed a model loss — sampling fluke; the full sweep is
+the number.) In-sample 19.3nm < unseen ~60-71nm, expected: out-of-distribution
+drift. Demo relevance: competition sheet is modern + cadence-matched data,
+the 2024-era row is the honest expectation. selftest untouched (app code
+unchanged, still 27/27).
