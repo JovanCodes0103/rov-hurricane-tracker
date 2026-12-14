@@ -174,3 +174,30 @@ ef52289 fix: FORECAST ternary precedence (unblocks selftest)
 576564b chore: init
 ```
 Revert any single commit independently; weights blob untouched since 576564b.
+
+## HF dataset request (post-morning) — EduDevCommons/hurricane-database
+
+Downloaded `data/hf_hurricanes.csv` (14.3 MB, 55230 rows, 1991 storms). Inspected:
+**Atlantic-only** (despite the card saying "Atlantic and Pacific"), 6h cadence,
+signed-decimal lat/lon, 56% pressure blank (pre-1900s). Overlap vs IBTrACS NA
+(126971 rows, 2345 storms, all-basins on disk) = near-total; HF adds only the
+~late-2024 storms my IBTrACS vintage lacks.
+
+Added `parse_hf()` + source toggles (`NO_HF`/`NO_HURDAT2`/`NO_AUG`/`EMBED`) to
+train.py (commit 0c73790).
+
+Two measurements, export off, same seed/epochs:
+
+1. Each config on its OWN split (NOT apples-to-apples — splits differ):
+   IBTrACS-only 0.0992 / IBTrACS+HF 0.1247 / +HURDAT2+aug 0.1490.
+2. **Fixed** IBTrACS-only held-out set (same 9782 test windows for both), the
+   valid comparison: IBTrACS-only model **0.0387** vs IBTrACS+HF model **0.0470**
+   deg/step. hidden=96 gave 0.1275 (no better), so it is NOT just capacity.
+
+Conclusion: HF genuinely hurts, confirmed on an identical yardstick. It is
+~95% redundant with IBTrACS NA, Atlantic-only (no new ocean), pre-1970-heavy
+(positional noise the model then over-weights), 56% pressure blank. The model
+is already data-saturated at 97k all-basin windows. Loader kept (MAE gate
+blocks embed) for future tuning. Real levers: (1) cadence feature (2h vs 6h —
+still the top one, a demo risk), (2) bigger model with cleaner high-density
+data. NOT more same-region best-track.
