@@ -233,6 +233,52 @@ def parse_hurdat2(path):
             i += 1
 
 
+def parse_hf(path):
+    """Parse the HuggingFace EduDevCommons hurricanes.csv (Atlantic best-track,
+    re-tabulated HURDAT2). Columns latitude/longitude already signed decimal
+    degrees; max_wind_kmh km/h; min_pressure_mb may be blank (56%: pre-1900s).
+    Yields (arr, times) segments like parse_hurdat2. Adds late-2024 storms
+    missing from the IBTrACS copy on disk; otherwise near-subset of IBTrACS NA."""
+    from datetime import datetime
+    tropical = {"TD", "TS", "HU", "SD", "SS"}  # drop EX/LO/DB/WV (non-tropical)
+    storms = {}
+    with open(path, newline="", encoding="utf-8", errors="replace") as f:
+        for r in csv.DictReader(f):
+            if r["status"].strip().upper() not in tropical:
+                continue
+            lat, lon = fnum(r["latitude"]), fnum(r["longitude"])
+            if math.isnan(lat) or math.isnan(lon) or abs(lat) > 90 or abs(lon) > 180:
+                continue
+            try:
+                t = datetime.strptime(r["record_time_utc"].strip(), "%Y-%m-%d %H:%M").timestamp()
+            except ValueError:
+                continue
+            wind = fnum(r["max_wind_kmh"])
+            if not math.isnan(wind) and wind < 0:
+                wind = np.nan
+            pres = fnum(r["min_pressure_mb"])  # blank -> nan; filtered per-segment below
+            storms.setdefault(r["storm_id"].strip(), []).append((t, lat, lon, wind, pres, 0.0))
+    for obs in storms.values():
+        obs.sort(key=lambda o: o[0])
+        seg = [obs[0]]
+        for o in obs[1:]:
+            if o[0] - seg[-1][0] <= 12 * 3600:
+                seg.append(o)
+            else:
+                if len(seg) >= HIST + FUTURE:
+                    yield _seg(seg)
+                seg = [o]
+        if len(seg) >= HIST + FUTURE:
+            yield _seg(seg)
+
+
+def _seg(obs):
+    a = np.array([[x[1], x[2], x[3], x[4], x[5]] for x in obs], dtype=float)
+    t = np.array([x[0] for x in obs], dtype=float)
+    m = ~np.isnan(a[:, :4]).any(axis=1)  # require lat/lon/wind/pres present
+    return a[m], t[m]
+
+
 def augment_segment(seg, rng):
     """Return a randomly transformed copy of seg (rows×5 [lat,lon,wind,pres,sst]).
     Rotation theta ~ N(0,20 deg) about start, speed scale ~ U(0.85,1.15),
@@ -285,7 +331,7 @@ def build_dataset():
     # HURDAT2
     n_hurdat2 = 0
     hfile = os.path.join(DATA_DIR, "hurdat2.txt")
-    if os.path.exists(hfile):
+    if os.environ.get("NO_HURDAT2") != "1" and os.path.exists(hfile):
         n_storms = 0
         for arr, _ts in parse_hurdat2(hfile):
             arr[:, 4] = 28.0  # no SST in HURDAT2
@@ -299,10 +345,27 @@ def build_dataset():
     else:
         print("hurdat2.txt missing — skipping HURDAT2 (download failed?)")
 
+    # HuggingFace hurricanes.csv (Atlantic, adds late-2024 storms; else ~subset)
+    n_hf = 0
+    ffile = os.path.join(DATA_DIR, "hf_hurricanes.csv")
+    if os.environ.get("NO_HF") != "1" and os.path.exists(ffile):
+        n_storms = 0
+        for arr, _ts in parse_hf(ffile):
+            if len(arr) < HIST + FUTURE:
+                continue
+            arr[:, 4] = 28.0  # no SST
+            n_storms += 1
+            for i in range(HIST - 1, len(arr) - FUTURE):
+                X.append(features(arr, i))
+                Y.append(target(arr, i))
+                windows_src.append((arr, i))
+                n_hf += 1
+        print(f"hf_hurricanes.csv: {n_storms} segments, {n_hf} windows")
+
     # Synthetic augmentation (offline)
     n_aug = 0
     aug_rng = np.random.default_rng(7)
-    for arr, i in windows_src:
+    for arr, i in ([] if os.environ.get("NO_AUG") == "1" else windows_src):
         if aug_rng.random() >= 0.75:
             continue
         for _ in range(2):
@@ -312,7 +375,7 @@ def build_dataset():
             Y.append(target(seg_aug, HIST - 1))
             n_aug += 1
     print(f"augmented: {n_aug} windows")
-    print(f"total: {len(X)} windows  IBTrACS={n_ibtracs}  HURDAT2={n_hurdat2}  augmented={n_aug}")
+    print(f"total: {len(X)} windows  IBTrACS={n_ibtracs}  HURDAT2={n_hurdat2}  HF={n_hf}  augmented={n_aug}")
     return np.array(X), np.array(Y)
 
 
@@ -423,7 +486,7 @@ if __name__ == "__main__":
     te_mae = np.abs(pred_norm - Yn[te_idx]).mean() * osd.mean()
     OLD_MAE = 0.0995
     print(f"mean test MAE: {te_mae:.4f} deg/step  (old: {OLD_MAE})")
-    if te_mae <= OLD_MAE:
+    if te_mae <= OLD_MAE and os.environ.get("EMBED") != "0":
         export(params)
         print("weights embedded (improved)")
     else:
