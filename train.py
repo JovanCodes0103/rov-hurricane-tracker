@@ -524,6 +524,7 @@ if __name__ == "__main__":
 
     # Gate 2: the blind hide-last-5 protocol on the *current* weights file, so
     # the comparison is measured identically (same seed 7, same 8 storms).
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I drops cwd
     import evaluate
     e_old, p_old, _ = evaluate.blind_errors(evaluate.load_model())
     e_new, p_new, _ = evaluate.blind_errors(params)
