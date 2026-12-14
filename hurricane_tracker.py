@@ -23,25 +23,26 @@ PAGE = '''<!DOCTYPE html>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Hurricane Tracker — Task 2.3</title>
 <style>
-:root{--bg:#0b1420;--panel:#12202f;--line:#22384f;--tx:#dce8f5;--dim:#8aa3bd;--acc:#4db1ff;--warn:#ffb020;--bad:#ff5d5d;--good:#3ddc84}
+:root{--bg:#0b1420;--panel:#12202f;--line:#22384f;--tx:#dce8f5;--dim:#8aa3bd;--acc:#4db1ff;--warn:#ffb020;--bad:#ff5d5d;--good:#3ddc84;--mono:ui-monospace,Menlo,monospace}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
 header{display:flex;align-items:center;gap:14px;padding:10px 18px;background:var(--panel);border-bottom:1px solid var(--line)}
 header h1{font-size:17px;margin:0;font-weight:650}
-#clock{font:700 28px/1 ui-monospace,Menlo,monospace;color:var(--good)}
+#clock{font:700 28px/1 var(--mono);color:var(--good)}
 .timerrow{display:flex;gap:8px;align-items:center;margin-left:auto}
 .timerrow .note{font-size:12px}
 .tabs{display:flex;gap:6px}
 .tabs button{background:transparent;border:1px solid var(--line);color:var(--dim);padding:7px 16px;border-radius:8px;font-size:15px;cursor:pointer}
-.tabs button.on{background:var(--acc);color:#04121f;border-color:var(--acc);font-weight:700}
+.tabs button.on,button.mode.on{background:var(--acc);color:#04121f;border-color:var(--acc);font-weight:700}
 main{padding:14px 18px;max-width:1720px}
 section{display:none}section.on{display:block}
 .row{display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
-button.act,input[type=file]{background:#1b3350;border:1px solid var(--line);color:var(--tx);padding:8px 13px;border-radius:8px;cursor:pointer;font-size:14px}
+button.act,input[type=file],button.mode{background:#1b3350;border:1px solid var(--line);color:var(--tx);padding:8px 13px;border-radius:8px;cursor:pointer;font-size:14px}
 button.act:hover{border-color:var(--acc)}
-button.mode{background:transparent;border:1px solid var(--line);color:var(--dim);padding:8px 13px;border-radius:8px;cursor:pointer;font-size:14px}
-button.mode.on{background:var(--acc);color:#04121f;font-weight:700;border-color:var(--acc)}
+button.mode{background:transparent;color:var(--dim)}
+.bar{display:flex;gap:8px;margin-top:8px;align-items:center;flex-wrap:wrap}
+.jd{font:64px/1.3 var(--mono);color:var(--good)}
 canvas{background:#06101c;border:1px solid var(--line);border-radius:8px;max-width:100%;touch-action:none}
 #eyeWrap{position:relative}
 #loupe{position:absolute;right:10px;top:10px;border:2px solid var(--acc);border-radius:50%;pointer-events:none;background:#000;display:none}
@@ -49,11 +50,11 @@ table{border-collapse:collapse;width:100%;font-size:14px}
 th,td{border:1px solid var(--line);padding:4px 7px;text-align:left}
 td input{width:100%;background:#0b1826;border:1px solid transparent;color:var(--tx);padding:4px;border-radius:4px;font-size:14px}
 td input:focus{border-color:var(--acc);outline:none}
-.big{font:700 30px/1.3 ui-monospace,Menlo,monospace;color:var(--good)}
-.mid{font:600 16px/1.5 ui-monospace,Menlo,monospace;color:var(--dim)}
+.big{font:700 30px/1.3 var(--mono);color:var(--good)}
+.mid{font:600 16px/1.5 var(--mono);color:var(--dim)}
 .note{color:var(--dim);font-size:13px}
 .warn{color:var(--warn)}.bad{color:var(--bad)}.good{color:var(--good)}
-textarea{width:100%;background:#0b1826;color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:10px;font:14px/1.5 ui-monospace,Menlo,monospace}
+textarea{width:100%;background:#0b1826;color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:10px;font:14px/1.5 var(--mono)}
 h3{margin:2px 0 8px;font-size:15px;color:var(--acc)}
 .spacer{height:10px}
 #status{margin-left:auto;font-size:13px;color:var(--dim)}
@@ -61,9 +62,7 @@ h3{margin:2px 0 8px;font-size:15px;color:var(--acc)}
 <header>
 <h1>ROV Hurricane Tracker</h1>
 <div class="tabs">
-<button id="tabEye" class="on">1 · Eye</button>
-<button id="tabTrack">2 · Track</button>
-<button id="tabForecast">3 · Forecast (AI)</button>
+<button id="tabEye" class="on">1 · Eye</button><button id="tabTrack">2 · Track</button><button id="tabForecast">3 · Forecast (AI)</button>
 </div>
 <div class="timerrow"><span class="note">demo clock</span><b id="clock">15:00</b>
 <button class="act" id="timerGo">Start</button><button class="act" id="timerRst">Reset</button></div>
@@ -87,12 +86,9 @@ h3{margin:2px 0 8px;font-size:15px;color:var(--acc)}
 <div class="spacer"></div>
 <div id="eyeWrap"><canvas id="eyeCv" width="1000" height="640"></canvas>
 <canvas id="loupe" width="170" height="170"></canvas></div>
-<div style="display:flex;gap:8px;margin-top:8px;align-items:center;flex-wrap:wrap">
-<button class="mode on" id="mCal">Calibrate grid</button>
-<button class="mode" id="mEye">Mark eye</button>
-<button class="act" id="eyeZoOut">−</button>
-<button class="act" id="eyeZoIn">+</button>
-<button class="act" id="viewRst">Reset view</button>
+<div class="bar">
+<button class="mode on" id="mCal">Calibrate grid</button><button class="mode" id="mEye">Mark eye</button>
+<button class="act" id="eyeZoOut">−</button><button class="act" id="eyeZoIn">+</button><button class="act" id="viewRst">Reset view</button>
 <span class="note" id="zoomLbl"></span>
 <span class="note">wheel = zoom · drag = pan · click = action of selected mode</span>
 </div>
@@ -110,8 +106,7 @@ h3{margin:2px 0 8px;font-size:15px;color:var(--acc)}
 <button class="act" id="lockBtn">Confirm &amp; lock answer</button>
 <div class="note">One attempt only: two people must agree before locking, then read the DMS values to the judge.</div>
 <div id="judgeRead" style="display:none;background:#000a14;border:2px solid var(--good);border-radius:12px;padding:26px;margin-top:12px;text-align:center">
-<div style="font:64px/1.3 ui-monospace,Menlo,monospace;color:var(--good)" id="jdLat"></div>
-<div style="font:64px/1.3 ui-monospace,Menlo,monospace;color:var(--good)" id="jdLon"></div>
+<div class="jd" id="jdLat"></div><div class="jd" id="jdLon"></div>
 <div style="font-size:22px;color:var(--dim);margin-top:4px">read these two numbers to the judge</div>
 </div>
 </div></div></section>
@@ -122,10 +117,8 @@ h3{margin:2px 0 8px;font-size:15px;color:var(--acc)}
 <div class="panel" style="flex:1 1 640px">
 <h3>Track map</h3>
 <canvas id="trkCv" width="1600" height="1000"></canvas>
-<div style="display:flex;gap:8px;margin-top:8px;align-items:center;flex-wrap:wrap">
-<button class="act" id="trkZoOut">−</button>
-<button class="act" id="trkZoIn">+</button>
-<button class="act" id="trkZoRst">Reset view</button>
+<div class="bar">
+<button class="act" id="trkZoOut">−</button><button class="act" id="trkZoIn">+</button><button class="act" id="trkZoRst">Reset view</button>
 <button class="act" id="pngTrack">Export track PNG</button>
 <span class="note" id="trkNote">waiting for data…</span>
 <span class="note">wheel = zoom · drag = pan</span>
@@ -151,11 +144,9 @@ h3{margin:2px 0 8px;font-size:15px;color:var(--acc)}
 <div class="panel" style="flex:1 1 640px">
 <h3>AI graphic — model forecast overlay</h3>
 <canvas id="fcCv" width="1600" height="1000"></canvas>
-<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;align-items:center">
+<div class="bar">
 <button class="act" id="fcRun">Run model</button>
-<button class="act" id="fcZoOut">−</button>
-<button class="act" id="fcZoIn">+</button>
-<button class="act" id="fcZoRst">Reset view</button>
+<button class="act" id="fcZoOut">−</button><button class="act" id="fcZoIn">+</button><button class="act" id="fcZoRst">Reset view</button>
 <button class="act" id="pngFc">Export AI graphic PNG</button>
 <span class="note" id="fcNote"></span>
 <span class="note">wheel = zoom · drag = pan</span>
@@ -183,6 +174,9 @@ const MODEL = /*MODEL_JSON_START*/
 
 const $ = id => document.getElementById(id);
 const D2R = Math.PI/180;
+// client coords -> canvas pixel coords (canvas is CSS-scaled); r kept for bounds checks
+const cvPos=(cv,ev)=>{ const r=cv.getBoundingClientRect();
+  return {x:(ev.clientX-r.left)*(cv.width/r.width), y:(ev.clientY-r.top)*(cv.height/r.height), r}; };
 
 /* demo countdown — the station gives 15:00; a visible clock keeps the run on pace */
 let tLeft=900, timerInt=null;
@@ -200,13 +194,8 @@ clockSet(tLeft);
 function saveState(){ try{ localStorage.setItem("ht_v1", JSON.stringify({
   cal:E.cal.map(c=>({x:c.x,y:c.y,lat:c.latEl.value,lon:c.lonEl.value})), eye:E.eye, rows:T.rows })); }catch(e){} }
 function loadState(){ try{ const s=JSON.parse(localStorage.getItem("ht_v1")||"null");
-  if(s&&Array.isArray(s.rows)&&s.rows.length===8){ T.rows=s.rows.map(r=>({time:r.time||"",lat:r.lat||"",
-    lon:r.lon||"",wind:r.wind||"",pres:r.pres||"",sst:r.sst||""})); renderDataTbl();
-    if(Array.isArray(s.cal)&&s.cal.length){ E.cal=s.cal.map(c=>{
-      const latEl=document.createElement("input"), lonEl=document.createElement("input");
-      latEl.value=c.lat||""; lonEl.value=c.lon||"";
-      latEl.addEventListener("input",eyeFit); lonEl.addEventListener("input",eyeFit);
-      return {x:c.x,y:c.y,latEl,lonEl}; });
+  if(s&&Array.isArray(s.rows)&&s.rows.length===8){ T.rows=s.rows.map(pickRow); renderDataTbl();
+    if(Array.isArray(s.cal)&&s.cal.length){ E.cal=s.cal.map(c=>calPoint(c.x,c.y,c.lat,c.lon));
       renderCalTable(); eyeFit(); }
     if(s.eye&&isFinite(s.eye.x)&&isFinite(s.eye.y)){ E.eye={x:s.eye.x,y:s.eye.y}; updEyeOut(); }
     return true; } }catch(e){}
@@ -222,15 +211,12 @@ function parseDMS(s){
   if(hemi){ if(hemi[1]==='S'||hemi[1]==='W') sign=-1; u = u.slice(0,hemi.index); }
   const nums = u.match(/[-\\d.]+/g);
   if(!nums || !nums.length) return null;
-  if(nums.length===1) return sign*parseFloat(nums[0]);
-  if(nums.length===2) return sign*(parseFloat(nums[0])+parseFloat(nums[1])/60);
-  return sign*(parseFloat(nums[0])+parseFloat(nums[1])/60+parseFloat(nums[2])/3600);
+  const n = nums.map(parseFloat); // deg [+ min [+ sec]]; length checks keep NaN propagating
+  return sign*(n[0]+(n.length>1?n[1]/60:0)+(n.length>2?n[2]/3600:0));
 }
 function fmtDMS(v){
   if(v==null||isNaN(v)) return "—";
-  const hemi = v>=0 ? "N" : "S";
-  let a = Math.abs(v);
-  let tot = Math.round(a*3600);
+  let tot = Math.round(Math.abs(v)*3600);
   const d = Math.floor(tot/3600); tot-=d*3600;
   const m = Math.floor(tot/60); const s = tot-m*60;
   return d+"° "+String(m).padStart(2,"0")+"' "+String(s).padStart(2,"0")+'"';
@@ -239,6 +225,7 @@ function fmtDMSfull(v,isLat){
   if(v==null||isNaN(v)) return "—";
   return fmtDMS(v)+" "+(isLat?(v>=0?"N":"S"):(v>=0?"E":"W"));
 }
+const fmtLL=(lat,lon)=>fmtDMSfull(lat,true)+" "+fmtDMSfull(lon,false);
 function solve3(A,b){ // Gaussian elimination, 3x3
   const M=[[...A[0],b[0]],[...A[1],b[1]],[...A[2],b[2]]];
   for(let c=0;c<3;c++){
@@ -271,9 +258,7 @@ function parseTime(s){
   const m=String(s).match(/(\\d{1,2}):(\\d{2})\\s*([AP]M)?/i);
   if(!m) return null;
   let h=parseInt(m[1],10), mm=parseInt(m[2],10);
-  if(m[3]){ const ap=m[3].toUpperCase();
-    if(ap==="PM"&&h<12) h+=12;
-    if(ap==="AM"&&h===12) h=0; }
+  if(m[3]){ const ap=m[3].toUpperCase(); if(ap==="PM"&&h<12) h+=12; if(ap==="AM"&&h===12) h=0; }
   return h+mm/60; // bare HH:MM is treated as 24 h military time
 }
 
@@ -289,12 +274,18 @@ function geoQuality(){ // ratio of eigenvalues of click covariance; ~0 => near-c
   sxx/=n;syy/=n;sxy/=n;
   const tr=sxx+syy, det=sxx*syy-sxy*sxy;
   if(!(tr>0)) return 0;
-  const l1=(tr+Math.sqrt(Math.max(0,tr*tr-4*det)))/2, l2=(tr-Math.sqrt(Math.max(0,tr*tr-4*det)))/2;
+  const disc=Math.sqrt(Math.max(0,tr*tr-4*det)), l1=(tr+disc)/2, l2=(tr-disc)/2;
   return Math.min(1,l2/Math.max(l1,1e-9));
 }
-function residText(i){ if(!E.resid||E.resid[i]==null) return "—";
-  const r=E.resid[i];
+function residText(i){ const r=E.resid&&E.resid[i]; if(r==null) return "—";
   return '<span class="'+(r>5?"bad":r>2?"warn":"good")+'">'+r.toFixed(1)+"′</span>"; }
+// one calibration point with its two label inputs; typing refits without rebuilding the DOM
+function calPoint(x,y,lat,lon){
+  const latEl=document.createElement("input"), lonEl=document.createElement("input");
+  latEl.value=lat||""; lonEl.value=lon||"";
+  latEl.addEventListener("input",eyeFit); lonEl.addEventListener("input",eyeFit);
+  return {x,y,latEl,lonEl};
+}
 function updateResidCells(){ // refresh only the residual column; never rebuild inputs (kills focus while typing)
   const tb=$("calTbl").querySelector("tbody");
   [...tb.rows].forEach((tr,i)=>{ const td=tr.cells[3]; if(td) td.innerHTML=residText(i); });
@@ -324,12 +315,11 @@ function renderCalTable(){
   E.cal.forEach((c,i)=>{
     const tr=document.createElement("tr");
     tr.innerHTML="<td>"+(i+1)+"</td>";
-    const t1=document.createElement("td"), t2=document.createElement("td");
-    c.latEl.style.width="100%"; c.lonEl.style.width="100%";
-    t1.appendChild(c.latEl); t2.appendChild(c.lonEl); tr.append(t1,t2);
+    [c.latEl,c.lonEl].forEach(el=>{ el.style.width="100%";
+      const t=document.createElement("td"); t.appendChild(el); tr.appendChild(t); });
     const td=document.createElement("td"); td.innerHTML=residText(i);
     tr.appendChild(td);
-    const tx=document.createElement("td"); const bx=document.createElement("button");
+    const tx=document.createElement("td"), bx=document.createElement("button");
     bx.className="act"; bx.textContent="×"; bx.onclick=()=>{E.cal.splice(i,1);renderCalTable();eyeFit();};
     tx.appendChild(bx); tr.appendChild(tx); tb.appendChild(tr);
   });
@@ -360,11 +350,11 @@ function drawEye(){
   const zl=$("zoomLbl"); if(zl) zl.textContent=Math.round(E.scale*100)+"%";
 }
 function updEyeOut(){
-  if(E.degen){ $("eyeOut").textContent="—";
-    $("eyeOut2").innerHTML='<span class="bad">calibration unreliable: clicks are nearly on one line — add a crossing off the diagonal</span>';
+  $("eyeOut").textContent="—";
+  if(E.degen){ $("eyeOut2").innerHTML='<span class="bad">calibration unreliable: clicks are nearly on one line — add a crossing off the diagonal</span>';
     $("eyeSanity").textContent=""; return; }
-  if(!E.fit){ $("eyeOut").textContent="—"; $("eyeOut2").textContent="need 3+ valid calibration points"; $("eyeSanity").textContent=""; return; }
-  if(!E.eye){ $("eyeOut").textContent="—"; return; }
+  if(!E.fit){ $("eyeOut2").textContent="need 3+ valid calibration points"; $("eyeSanity").textContent=""; return; }
+  if(!E.eye) return;
   const ll=pxToLL(E.eye.x,E.eye.y);
   $("eyeOut").textContent = fmtDMSfull(ll.lat,true)+"   "+fmtDMSfull(ll.lon,false);
   $("eyeOut2").textContent = "decimal: "+ll.lat.toFixed(4)+", "+ll.lon.toFixed(4);
@@ -372,9 +362,8 @@ function updEyeOut(){
   $("eyeSanity").innerHTML = "fit points: "+E.fit.n+" · worst residual "+worst.toFixed(1)+"′ "+
     (worst>5?'<span class="bad">(reclick those crossings)</span>':'<span class="good">(within 5′ tolerance)</span>');
 }
-function screenToImg(ev){ const r=eyeCv.getBoundingClientRect();
-  const sx=(ev.clientX-r.left)*(eyeCv.width/r.width), sy=(ev.clientY-r.top)*(eyeCv.height/r.height);
-  return {x:(sx-E.ox)/E.scale, y:(sy-E.oy)/E.scale}; }
+function screenToImg(ev){ const p=cvPos(eyeCv,ev);
+  return {x:(p.x-E.ox)/E.scale, y:(p.y-E.oy)/E.scale}; }
 
 let drag=null;
 eyeCv.addEventListener("mousedown",ev=>{ drag={x:ev.clientX,y:ev.clientY,ox:E.ox,oy:E.oy,moved:false}; });
@@ -392,27 +381,25 @@ window.addEventListener("mouseup",ev=>{
   if(ev.clientX<r.left||ev.clientX>r.right||ev.clientY<r.top||ev.clientY>r.bottom) return;
   const p=screenToImg(ev);
   if(!E.img||p.x<0||p.y<0||p.x>E.w||p.y>E.h) return;
-  if(E.mode==="cal"){ const latEl=document.createElement("input"), lonEl=document.createElement("input");
-    latEl.placeholder="e.g. 18 N"; lonEl.placeholder="e.g. 153 W";
-    latEl.addEventListener("input",eyeFit); lonEl.addEventListener("input",eyeFit);
-    E.cal.push({x:p.x,y:p.y,latEl,lonEl}); renderCalTable(); eyeFit(); }
+  if(E.mode==="cal"){ const c=calPoint(p.x,p.y);
+    c.latEl.placeholder="e.g. 18 N"; c.lonEl.placeholder="e.g. 153 W";
+    E.cal.push(c); renderCalTable(); eyeFit(); }
   else { E.eye=p; updEyeOut(); drawEye(); saveState(); }
 });
+// zoom keeping the canvas point (sx,sy) fixed; floor is relative to the fit scale
+function eyeZoomAt(sx,sy,k){ const ix=(sx-E.ox)/E.scale, iy=(sy-E.oy)/E.scale;
+  E.scale=Math.min(40,Math.max(0.2*(E.fitScale||1),E.scale*k));
+  E.ox=sx-ix*E.scale; E.oy=sy-iy*E.scale; drawEye(); }
 eyeCv.addEventListener("wheel",ev=>{
   ev.preventDefault(); if(!E.img) return;
-  const p=screenToImg(ev), k=ev.deltaY<0?1.25:0.8;
-  const r=eyeCv.getBoundingClientRect();
-  const sx=(ev.clientX-r.left)*(eyeCv.width/r.width), sy=(ev.clientY-r.top)*(eyeCv.height/r.height);
-  E.scale=Math.min(40,Math.max(0.2*(E.fitScale||1),E.scale*k));
-  E.ox=sx-p.x*E.scale; E.oy=sy-p.y*E.scale; drawEye();
+  const p=cvPos(eyeCv,ev); eyeZoomAt(p.x,p.y,ev.deltaY<0?1.25:0.8);
 },{passive:false});
 function drawLoupe(ev){
   if(!E.img||!$("secEye").classList.contains("on")) return;
-  const r=eyeCv.getBoundingClientRect();
+  const {x:sx,y:sy,r}=cvPos(eyeCv,ev);
   const outside=ev.clientX<r.left||ev.clientX>r.right||ev.clientY<r.top||ev.clientY>r.bottom;
   loupe.style.display=outside?"none":"block";
-  if(!E.img||outside) return;
-  const sx=(ev.clientX-r.left)*(eyeCv.width/r.width), sy=(ev.clientY-r.top)*(eyeCv.height/r.height);
+  if(outside) return;
   // sit beside the cursor, never on top of the point being clicked (flip near edges)
   const off=26;
   let lx=ev.clientX-r.left+off, ly=ev.clientY-r.top+off;
@@ -426,41 +413,37 @@ function drawLoupe(ev){
   lp.moveTo(73,85); lp.lineTo(97,85); lp.stroke();
   lp.strokeStyle="rgba(255,93,93,.7)"; lp.lineWidth=2.5; lp.beginPath(); lp.arc(85,85,81,0,7); lp.stroke();
 }
+function eyeFitView(){ E.scale=Math.min(eyeCv.width/E.w,eyeCv.height/E.h)*0.98;
+  E.ox=(eyeCv.width-E.w*E.scale)/2; E.oy=(eyeCv.height-E.h*E.scale)/2; }
 function loadEyeImage(src){
   const im=new Image();
   im.onload=()=>{ E.img=im; E.w=im.width; E.h=im.height; E.cal=[]; E.eye=null; E.locked=false; E.fit=null;
-    const k=Math.min(eyeCv.width/im.width,eyeCv.height/im.height)*0.98;
-    E.fitScale=k; // zoom-out floor is relative to fit, so a small fit scale can still zoom out
-    E.scale=k; E.ox=(eyeCv.width-im.width*k)/2; E.oy=(eyeCv.height-im.height*k)/2;
+    eyeFitView();
+    E.fitScale=E.scale; // zoom-out floor is relative to fit, so a small fit scale can still zoom out
     loupe.style.display="block";
     renderCalTable(); drawEye(); updEyeOut(); };
   im.src=src;
 }
 $("eyeFileBtn").onclick=()=>$("eyeFile").click();
 $("eyeFile").onchange=ev=>{ const f=ev.target.files[0]; if(f) loadEyeImage(URL.createObjectURL(f)); };
-const eyeWrap=$("eyeWrap");
-eyeWrap.addEventListener("dragover",ev=>ev.preventDefault());
-eyeWrap.addEventListener("drop",ev=>{ ev.preventDefault(); const f=ev.dataTransfer.files[0];
+$("eyeWrap").addEventListener("dragover",ev=>ev.preventDefault());
+$("eyeWrap").addEventListener("drop",ev=>{ ev.preventDefault(); const f=ev.dataTransfer.files[0];
   if(f&&f.type.startsWith("image/")) loadEyeImage(URL.createObjectURL(f)); });
 window.addEventListener("paste",ev=>{
   if(!$("secEye").classList.contains("on")) return;
   for(const it of ev.clipboardData.items) if(it.type.startsWith("image/")){
     const rd=new FileReader(); rd.onload=()=>loadEyeImage(rd.result); rd.readAsDataURL(it.getAsFile()); return; }
 });
-$("mCal").onclick=()=>{E.mode="cal";$("mCal").classList.add("on");$("mEye").classList.remove("on");};
-$("mEye").onclick=()=>{E.mode="eye";$("mEye").classList.add("on");$("mCal").classList.remove("on");};
+function setMode(m){ E.mode=m; $("mCal").classList.toggle("on",m==="cal"); $("mEye").classList.toggle("on",m==="eye"); }
+$("mCal").onclick=()=>setMode("cal"); $("mEye").onclick=()=>setMode("eye");
 $("lockBtn").onclick=()=>{ if(!E.fit||!E.eye) return; E.locked=true;
   $("lockBtn").textContent="Locked ✓ (one attempt — read it to the judge)"; drawEye(); saveState();
   const ll=pxToLL(E.eye.x,E.eye.y);
   $("jdLat").textContent=fmtDMSfull(ll.lat,true); $("jdLon").textContent=fmtDMSfull(ll.lon,false);
   $("judgeRead").style.display="block"; };
-$("viewRst").onclick=()=>{ if(!E.img) return; E.scale=Math.min(eyeCv.width/E.w,eyeCv.height/E.h)*0.98;
-  E.ox=(eyeCv.width-E.w*E.scale)/2; E.oy=(eyeCv.height-E.h*E.scale)/2; drawEye(); };
-function eyeZoom(k){ if(!E.img) return; const u=eyeCv.width/2, v=eyeCv.height/2;
-  const ixp=(u-E.ox)/E.scale, iyp=(v-E.oy)/E.scale;
-  E.scale=Math.min(40,Math.max(0.2*(E.fitScale||1),E.scale*k));
-  E.ox=u-ixp*E.scale; E.oy=v-iyp*E.scale; drawEye(); }
-$("eyeZoIn").onclick=()=>eyeZoom(1.35); $("eyeZoOut").onclick=()=>eyeZoom(1/1.35);
+$("viewRst").onclick=()=>{ if(!E.img) return; eyeFitView(); drawEye(); };
+$("eyeZoIn").onclick=()=>{ if(E.img) eyeZoomAt(eyeCv.width/2,eyeCv.height/2,1.35); };
+$("eyeZoOut").onclick=()=>{ if(E.img) eyeZoomAt(eyeCv.width/2,eyeCv.height/2,1/1.35); };
 $("eyeCamBtn").onclick=async()=>{
   try{ const st=await navigator.mediaDevices.getUserMedia({video:{width:1920,height:1080}});
     const v=$("cam"); v.srcObject=st; v.style.display="block"; $("camSnap").style.display="inline-block";
@@ -482,7 +465,9 @@ const EXAMPLE_CSV = `Time,Latitude,Longitude,Wind Speed,Pressure,Sea Surface Tem
 12:00 AM,33°39' N,74°54' W,131 km/h,990 mb,29.7 C`;
 
 const T = {rows:[]};
-function blankRows(n){ const r=[]; for(let i=0;i<n;i++) r.push({time:"",lat:"",lon:"",wind:"",pres:"",sst:""}); return r; }
+const FIELDS=["time","lat","lon","wind","pres","sst"];
+const pickRow=r=>{ const o={}; FIELDS.forEach(k=>o[k]=r[k]||""); return o; };
+function blankRows(n){ return Array.from({length:n},()=>pickRow({})); }
 function parseCSV(text){
   if(text.charCodeAt(0)===0xFEFF) text=text.slice(1);  // strip UTF-8 BOM (Excel export)
   const lines=text.split(/\\r?\\n/).filter(l=>l.trim());
@@ -492,7 +477,7 @@ function parseCSV(text){
     const idx={};
     cells.forEach((c,j)=>{ if(/TIME/.test(c)) idx.time=j; else if(/LAT/.test(c)) idx.lat=j;
       else if(/LON/.test(c)&&!/ALON/.test(c)) idx.lon=j;
-      else if(/WIND|WS\\b|VMAX|VMAX/.test(c)) idx.wind=j;
+      else if(/WIND|WS\\b|VMAX/.test(c)) idx.wind=j;
       else if(/PRESS|MSLP|SLP/.test(c)) idx.pres=j;
       else if(/SST|SEA SURFACE|TEMP/.test(c)) idx.sst=j; });
     if(idx.time!=null&&idx.lat!=null&&idx.lon!=null){ hi=i; map=idx; break; }
@@ -525,7 +510,7 @@ function renderDataTbl(){
   const tb=$("dataTbl").querySelector("tbody"); tb.innerHTML="";
   T.rows.forEach((r,i)=>{
     const tr=document.createElement("tr");
-    ["time","lat","lon","wind","pres","sst"].forEach(k=>{
+    FIELDS.forEach(k=>{
       const td=document.createElement("td"), inp=document.createElement("input");
       inp.value=r[k]; inp.placeholder=k==="lat"?"30°13' N":k==="lon"?"76°35' W":"";
       inp.oninput=()=>{ r[k]=inp.value; redrawTrack(); saveState(); };
@@ -556,8 +541,8 @@ function drawMap(ctx,W,H,g,opts){
   // clip map content so panned/zoomed tracks never paint through the key column
   ctx.save(); ctx.beginPath(); ctx.rect(0,0,W-keyW,H); ctx.clip();
   // user pan/zoom (wheel + drag + buttons), keyed by canvas
-  const V=VIEWS[opts.cs];
-  if(V&&(V.z!==1||V.x||V.y)){ ctx.save(); ctx.translate(V.x,V.y); ctx.scale(V.z,V.z); }
+  const V=VIEWS[opts.cs], moved=V&&(V.z!==1||V.x||V.y);
+  if(moved){ ctx.save(); ctx.translate(V.x,V.y); ctx.scale(V.z,V.z); }
   // graticule every 1 degree
   ctx.lineWidth=1.4; ctx.strokeStyle="rgba(190,220,255,.35)"; ctx.font="20px system-ui"; ctx.fillStyle="rgba(190,220,255,.75)";
   for(let lo=Math.ceil(lo0);lo<=lo1;lo++){ ctx.beginPath(); ctx.moveTo(X(lo),0); ctx.lineTo(X(lo),H); ctx.stroke();
@@ -590,7 +575,7 @@ function drawMap(ctx,W,H,g,opts){
     fcast.forEach((p,i)=>{ const x=X(p.lon),y=Y(p.lat);
       ctx.fillStyle="#ffd43b"; ctx.beginPath(); ctx.moveTo(x,y-13); ctx.lineTo(x+13,y); ctx.lineTo(x,y+13); ctx.lineTo(x-13,y); ctx.closePath(); ctx.fill();
       ctx.fillStyle="#04121f"; ctx.fillText("F"+(i+1),x-9,y+7);
-      ctx.fillStyle="#ffe98a"; ctx.fillText(fmtDMSfull(p.lat,true)+" "+fmtDMSfull(p.lon,false),x+18,y-14); }); }
+      ctx.fillStyle="#ffe98a"; ctx.fillText(fmtLL(p.lat,p.lon),x+18,y-14); }); }
   // points: time + wind alongside + category
   g.forEach((r,i)=>{ const x=X(r.lon),y=Y(r.lat),c=catOf(r.wind);
     ctx.beginPath(); ctx.arc(x,y,15,0,7); ctx.fillStyle=CATCOL[c]; ctx.fill();
@@ -603,7 +588,7 @@ function drawMap(ctx,W,H,g,opts){
     ctx.fillStyle="rgba(4,18,31,.85)"; ctx.fillRect(x+20,y-30,wdt,30);
     ctx.strokeStyle="rgba(190,220,255,.5)"; ctx.lineWidth=1; ctx.strokeRect(x+20,y-30,wdt,30);
     ctx.fillStyle="#eaf4ff"; ctx.fillText(lab,x+27,y-8); });
-  if(VIEWS[opts.cs]&&(VIEWS[opts.cs].z!==1||VIEWS[opts.cs].x||VIEWS[opts.cs].y)) ctx.restore();
+  if(moved) ctx.restore();
   ctx.restore(); // end key-column clip
   // Saffir-Simpson key in DEVICE space: a fixed legend, never scaled by the map zoom
   if(opts.key!==false){ const kx=W-keyW+20, ky=60;
@@ -622,7 +607,8 @@ function drawMap(ctx,W,H,g,opts){
       ctx.fillStyle="#8aa3bd"; ctx.font="15px system-ui"; ctx.fillText("km/h",kx+120+ctx.measureText(row[1]).width+6,ry+22);
       ctx.fillText("mph",kx+230+ctx.measureText(row[2]).width+6,ry+22); });
     ctx.fillStyle="#8aa3bd"; ctx.font="16px system-ui";
-    ctx.fillText("Eye read: "+(E.eye&&E.fit?fmtDMSfull(pxToLL(E.eye.x,E.eye.y).lat,true)+" "+fmtDMSfull(pxToLL(E.eye.x,E.eye.y).lon,false):"—"),kx,ky+490);
+    const er=E.eye&&E.fit?pxToLL(E.eye.x,E.eye.y):null;
+    ctx.fillText("Eye read: "+(er?fmtLL(er.lat,er.lon):"—"),kx,ky+490);
   }
 }
 function redrawTrack(){
@@ -713,7 +699,7 @@ function buildPrompt(g,fc){
   lines.push("Generate a professional meteorological graphic of this hurricane's movement and predicted path.");
   lines.push("");
   lines.push("OBSERVED TRACK — "+g.length+" points, "+cd+" h apart ("+first.time+" to "+last.time+"):");
-  g.forEach(r=>lines.push("  "+r.time+": "+fmtDMSfull(r.lat,true)+" "+fmtDMSfull(r.lon,false)+
+  g.forEach(r=>lines.push("  "+r.time+": "+fmtLL(r.lat,r.lon)+
     " · "+Math.round(r.wind)+" km/h (Cat "+catOf(r.wind)+")"+
     (!isNaN(r.pres)?" · "+Math.round(r.pres)+" mb":"")+(!isNaN(r.sst)?" · SST "+r.sst.toFixed(1)+"°C":"")));
   lines.push("");
@@ -731,7 +717,7 @@ function buildPrompt(g,fc){
     " "+windRange+", Category "+catOf(peak.wind)+" peak at "+peak.time+
     "), pressure change ("+presChg+"), and sea surface temperature ("+sstRange+").");
   lines.push("Model: locally-trained expert neural path model (MLP, "+MODEL.n_in+"-input, trained on NOAA IBTrACS historical tracks, runs fully offline). Predicted 3 h steps:"+(cd!==3?" (observations resampled from "+cd+" h to the model's native 3 h cadence)":""));
-  fc.forEach((p,i)=>lines.push("  F"+(i+1)+": "+fmtDMSfull(p.lat,true)+" "+fmtDMSfull(p.lon,false)));
+  fc.forEach((p,i)=>lines.push("  F"+(i+1)+": "+fmtLL(p.lat,p.lon)));
   lines.push("");
   lines.push("RENDER: dark ocean map with 1° graticule, solid observed track (8 markers labelled with time and wind speed, colour-coded by Saffir-Simpson category), dashed yellow forecast line through F1-F4 with a uncertainty cone, category key, title 'Track + AI Forecast'.");
   return lines.join("\\n");
@@ -753,10 +739,10 @@ function redrawForecast(pre){
   return fcCache.fc;
 }
 $("fcRun").onclick=()=>redrawForecast();
-$("pngTrack").onclick=()=>$("trkCv").toBlob(b=>{ const a=document.createElement("a");
-  a.href=URL.createObjectURL(b); a.download="hurricane_track.png"; a.click(); });
-$("pngFc").onclick=()=>$("fcCv").toBlob(b=>{ const a=document.createElement("a");
-  a.href=URL.createObjectURL(b); a.download="hurricane_ai_graphic.png"; a.click(); });
+function exportPNG(id,name){ $(id).toBlob(b=>{ const a=document.createElement("a");
+  a.href=URL.createObjectURL(b); a.download=name; a.click(); }); }
+$("pngTrack").onclick=()=>exportPNG("trkCv","hurricane_track.png");
+$("pngFc").onclick=()=>exportPNG("fcCv","hurricane_ai_graphic.png");
 $("copyPrompt").onclick=()=>{ $("copyPrompt").textContent="Copied ✓";
   navigator.clipboard.writeText($("promptBox").value).catch(()=>{});
   setTimeout(()=>$("copyPrompt").textContent="Copy prompt",1500); };
@@ -768,12 +754,12 @@ function bindMap(id,W,H){
   const cv=$(id), pre=id.endsWith("Cv")?id.slice(0,-2):id, V=VIEWS[pre]={z:1,x:0,y:0};
   function clean(){ if(!isFinite(V.x)||!isFinite(V.y)){ V.x=0; V.y=0; } }  // NaN (hidden-canvas wheel) must not stick
   function vis(){ const r=cv.getBoundingClientRect(); return r.width>2&&r.height>2?r:null; }
+  function zoomAt(u,v,f){ clean();
+    const nz=Math.min(20,Math.max(0.5,V.z*f));
+    V.x=u-nz*(u-V.x)/V.z; V.y=v-nz*(v-V.y)/V.z; V.z=nz; redrawTrack(); }
   cv.addEventListener("wheel",ev=>{ ev.preventDefault(); if(!cleanRows().length) return;
     const r=vis(); if(!r) return;
-    const u=(ev.clientX-r.left)*(W/r.width), v=(ev.clientY-r.top)*(H/r.height);
-    clean();
-    const nz=Math.min(20,Math.max(0.5,V.z*(ev.deltaY<0?1.25:0.8)));
-    V.x=u-nz*(u-V.x)/V.z; V.y=v-nz*(v-V.y)/V.z; V.z=nz; redrawTrack(); },{passive:false});
+    zoomAt((ev.clientX-r.left)*(W/r.width),(ev.clientY-r.top)*(H/r.height),ev.deltaY<0?1.25:0.8); },{passive:false});
   let dr=null;
   cv.addEventListener("mousedown",e=>{ dr={x:e.clientX,y:e.clientY,vx:V.x,vy:V.y,m:false}; });
   window.addEventListener("mousemove",e=>{ if(dr&&e.buttons===0){ dr=null; return; } // mouseup lost outside window
@@ -783,10 +769,7 @@ function bindMap(id,W,H){
       V.x=dr.vx+(e.clientX-dr.x)*(W/r.width); V.y=dr.vy+(e.clientY-dr.y)*(H/r.height);
       redrawTrack(); } });
   window.addEventListener("mouseup",()=>{ dr=null; });
-  const zoom=f=>{ const u=W/2, v=H/2; clean();
-    const nz=Math.min(20,Math.max(0.5,V.z*f));
-    V.x=u-nz*(u-V.x)/V.z; V.y=v-nz*(v-V.y)/V.z; V.z=nz; redrawTrack(); };
-  $(pre+"ZoIn").onclick=()=>zoom(1.35); $(pre+"ZoOut").onclick=()=>zoom(1/1.35);
+  $(pre+"ZoIn").onclick=()=>zoomAt(W/2,H/2,1.35); $(pre+"ZoOut").onclick=()=>zoomAt(W/2,H/2,1/1.35);
   $(pre+"ZoRst").onclick=()=>{ V.z=1; V.x=0; V.y=0; redrawTrack(); };
 }
 bindMap("trkCv",1600,1000); bindMap("fcCv",1600,1000);
@@ -851,12 +834,13 @@ function selftest(){
   ok("parseTime 10:00 AM", parseTime("10:00 AM")===10);
   ok("parseTime 12:00 AM", parseTime("12:00 AM")===0);
   ok("parseTime 12:00 PM", parseTime("12:00 PM")===12);
-  // csv parse of manual example
+  // csv parse of manual example; toG = same parse + time-unwrap pipeline for both CSVs
+  const toG=rs=>{ const gg=rs.map(r=>({time:r.time,lat:parseDMS(r.lat),lon:parseDMS(r.lon),
+      wind:num(r.wind),pres:num(r.pres),sst:num(r.sst),h:parseTime(r.time)}));
+    let pv=null; gg.forEach(r=>{ if(pv!=null&&r.h<pv) r.h+=24; pv=r.h; }); return gg; };
   const rows=parseCSV(EXAMPLE_CSV);
   ok("csv 8 rows", rows&&rows.length===8);
-  const g=rows.map(r=>({time:r.time,lat:parseDMS(r.lat),lon:parseDMS(r.lon),wind:num(r.wind),
-    pres:num(r.pres),sst:num(r.sst),h:parseTime(r.time)}));
-  let prev=null; g.forEach(r=>{ if(prev!=null&&r.h<prev) r.h+=24; prev=r.h; });
+  const g=toG(rows);
   ok("time unwrap 10->24", g[0].h===10&&g[7].h===24);
   ok("csv lat parse", near(g[0].lat,30+13/60,1e-6));
   // model / forecast
@@ -868,9 +852,7 @@ function selftest(){
     ok("model total drift <8deg", mp&&Math.hypot(mp[3].lat-g[7].lat,mp[3].lon-g[7].lon)<8);
     if(EVAL_CSV.length>4){ const er=parseCSV(EVAL_CSV);   // real-storm blind CSV (server-injected)
       ok("eval csv 8 rows", er&&er.length===8);
-      const eg=er.map(r=>({time:r.time,lat:parseDMS(r.lat),lon:parseDMS(r.lon),
-        wind:num(r.wind),pres:num(r.pres),sst:num(r.sst),h:parseTime(r.time)}));
-      let pv=null; eg.forEach(r=>{ if(pv!=null&&r.h<pv) r.h+=24; pv=r.h; });
+      const eg=toG(er);
       const ef=modelPredict(eg);
       ok("eval csv model 4 pts", ef&&ef.length===4);
       ok("eval csv model sane (<3deg/step)", ef&&ef.every((p,i)=>{
