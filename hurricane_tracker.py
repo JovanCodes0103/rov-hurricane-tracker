@@ -90,6 +90,8 @@ h3{margin:2px 0 8px;font-size:15px;color:var(--acc)}
 <div style="display:flex;gap:8px;margin-top:8px;align-items:center;flex-wrap:wrap">
 <button class="mode on" id="mCal">Calibrate grid</button>
 <button class="mode" id="mEye">Mark eye</button>
+<button class="act" id="eyeZoOut">−</button>
+<button class="act" id="eyeZoIn">+</button>
 <button class="act" id="viewRst">Reset view</button>
 <span class="note" id="zoomLbl"></span>
 <span class="note">wheel = zoom · drag = pan · click = action of selected mode</span>
@@ -120,9 +122,13 @@ h3{margin:2px 0 8px;font-size:15px;color:var(--acc)}
 <div class="panel" style="flex:1 1 640px">
 <h3>Track map</h3>
 <canvas id="trkCv" width="1600" height="1000"></canvas>
-<div style="display:flex;gap:8px;margin-top:8px">
+<div style="display:flex;gap:8px;margin-top:8px;align-items:center;flex-wrap:wrap">
+<button class="act" id="trkZoOut">−</button>
+<button class="act" id="trkZoIn">+</button>
+<button class="act" id="trkZoRst">Reset view</button>
 <button class="act" id="pngTrack">Export track PNG</button>
 <span class="note" id="trkNote">waiting for data…</span>
+<span class="note">wheel = zoom · drag = pan</span>
 </div>
 </div>
 <div class="panel" style="flex:1 1 420px;min-width:420px">
@@ -145,10 +151,14 @@ h3{margin:2px 0 8px;font-size:15px;color:var(--acc)}
 <div class="panel" style="flex:1 1 640px">
 <h3>AI graphic — model forecast overlay</h3>
 <canvas id="fcCv" width="1600" height="1000"></canvas>
-<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;align-items:center">
 <button class="act" id="fcRun">Run model</button>
+<button class="act" id="fcZoOut">−</button>
+<button class="act" id="fcZoIn">+</button>
+<button class="act" id="fcZoRst">Reset view</button>
 <button class="act" id="pngFc">Export AI graphic PNG</button>
 <span class="note" id="fcNote"></span>
+<span class="note">wheel = zoom · drag = pan</span>
 </div>
 </div>
 <div class="panel" style="flex:1 1 460px;min-width:460px">
@@ -390,13 +400,16 @@ eyeCv.addEventListener("wheel",ev=>{
 function drawLoupe(ev){
   if(!E.img||!$("secEye").classList.contains("on")) return;
   const r=eyeCv.getBoundingClientRect();
+  const outside=ev.clientX<r.left||ev.clientX>r.right||ev.clientY<r.top||ev.clientY>r.bottom;
+  loupe.style.display=outside?"none":"block";
+  if(!E.img||outside) return;
   const sx=(ev.clientX-r.left)*(eyeCv.width/r.width), sy=(ev.clientY-r.top)*(eyeCv.height/r.height);
   lp.fillStyle="#000"; lp.fillRect(0,0,170,170);
-  const z=Math.min(12,E.scale*3);
-  lp.save(); lp.translate(85,85); lp.scale(z,z); lp.translate(-sx,-sy);
-  lp.drawImage(E.img,E.ox/E.scale,E.oy/E.scale,E.w/E.scale,E.h/E.scale); lp.restore();
-  lp.strokeStyle="#ff5d5d"; lp.beginPath(); lp.moveTo(85,70); lp.lineTo(85,100);
-  lp.moveTo(70,85); lp.lineTo(100,85); lp.stroke();
+  const L=8, hw=170/L/2;  // fixed 8x magnification of the raw image around the cursor, any view zoom
+  lp.drawImage(E.img, sx/E.scale-hw, sy/E.scale-hw, hw*2, hw*2, 0,0,170,170);
+  lp.strokeStyle="#ff5d5d"; lp.lineWidth=2; lp.beginPath(); lp.moveTo(85,73); lp.lineTo(85,97);
+  lp.moveTo(73,85); lp.lineTo(97,85); lp.stroke();
+  lp.strokeStyle="rgba(255,93,93,.7)"; lp.lineWidth=2.5; lp.beginPath(); lp.arc(85,85,81,0,7); lp.stroke();
 }
 function loadEyeImage(src){
   const im=new Image();
@@ -427,6 +440,11 @@ $("lockBtn").onclick=()=>{ if(!E.fit||!E.eye) return; E.locked=true;
   $("judgeRead").style.display="block"; };
 $("viewRst").onclick=()=>{ if(!E.img) return; E.scale=Math.min(eyeCv.width/E.w,eyeCv.height/E.h)*0.98;
   E.ox=(eyeCv.width-E.w*E.scale)/2; E.oy=(eyeCv.height-E.h*E.scale)/2; drawEye(); };
+function eyeZoom(k){ if(!E.img) return; const u=eyeCv.width/2, v=eyeCv.height/2;
+  const ixp=(u-E.ox)/E.scale, iyp=(v-E.oy)/E.scale;
+  E.scale=Math.min(40,Math.max(0.2,E.scale*k));
+  E.ox=u-ixp*E.scale; E.oy=v-iyp*E.scale; drawEye(); }
+$("eyeZoIn").onclick=()=>eyeZoom(1.35); $("eyeZoOut").onclick=()=>eyeZoom(1/1.35);
 $("eyeCamBtn").onclick=async()=>{
   try{ const st=await navigator.mediaDevices.getUserMedia({video:{width:1920,height:1080}});
     const v=$("cam"); v.srcObject=st; v.style.display="block"; $("camSnap").style.display="inline-block";
@@ -516,9 +534,12 @@ function drawMap(ctx,W,H,g,opts){
   const sc=Math.min((W-keyW-m*2)/(lo1-lo0),(H-m*2)/(la1-la0));
   const ox=(W-keyW)/2-(lo0+lo1)/2*sc, oy=H/2+(la0+la1)/2*sc;
   const X=lo=>ox+lo*sc, Y=la=>oy-la*sc;
-  // sea tint
+  // sea tint (device space so a panned view never shows a seam)
   const gr=ctx.createLinearGradient(0,0,0,H); gr.addColorStop(0,"#0d2438"); gr.addColorStop(1,"#071726");
-  ctx.fillStyle=gr; ctx.fillRect(0,0,W-keyW||W,H);
+  ctx.fillStyle=gr; ctx.fillRect(0,0,W,H);
+  // user pan/zoom (wheel + drag + buttons), keyed by canvas
+  const V=VIEWS[opts.cs];
+  if(V&&(V.z!==1||V.x||V.y)){ ctx.save(); ctx.translate(V.x,V.y); ctx.scale(V.z,V.z); }
   // graticule every 1 degree
   ctx.lineWidth=1.4; ctx.strokeStyle="rgba(190,220,255,.35)"; ctx.font="20px system-ui"; ctx.fillStyle="rgba(190,220,255,.75)";
   for(let lo=Math.ceil(lo0);lo<=lo1;lo++){ ctx.beginPath(); ctx.moveTo(X(lo),0); ctx.lineTo(X(lo),H); ctx.stroke();
@@ -583,6 +604,7 @@ function drawMap(ctx,W,H,g,opts){
     ctx.fillStyle="#8aa3bd"; ctx.font="16px system-ui";
     ctx.fillText("Eye read: "+(E.eye&&E.fit?fmtDMSfull(pxToLL(E.eye.x,E.eye.y).lat,true)+" "+fmtDMSfull(pxToLL(E.eye.x,E.eye.y).lon,false):"—"),kx,ky+490);
   }
+  if(VIEWS[opts.cs]&&(VIEWS[opts.cs].z!==1||VIEWS[opts.cs].x||VIEWS[opts.cs].y)) ctx.restore();
 }
 function redrawTrack(){
   const g=cleanRows();
@@ -592,7 +614,7 @@ function redrawTrack(){
   nt.textContent = n?n+" of 8 points plotted · "+wcnt+" with wind" : "waiting for data…";
   if(n&&wcnt&&g.every(r=>r.wind<50)) nt.innerHTML+=' <span class="warn">Wind &lt;50 km/h — if the sheet uses knots, multiply by 1.852.</span>';
   if(n===0&&T.rows.length===8&&T.rows[0].time!=="") nt.innerHTML='<span class="bad">CSV header not recognised — check column names, or type the printed sheet below.</span>';
-  drawMap($("trkCv").getContext("2d"),1600,1000,g,{key:true});
+  drawMap($("trkCv").getContext("2d"),1600,1000,g,{key:true,cs:"trk"});
   redrawForecast(g);
 }
 $("csvBtn").onclick=()=>$("csvFile").click();
@@ -682,12 +704,12 @@ function buildPrompt(g,fc){
 function redrawForecast(pre){
   const g=pre||cleanRows();
   const fcCv=$("fcCv"), ctx=fcCv.getContext("2d");
-  if(g.length<2){ drawMap(ctx,1600,1000,[],{key:false}); $("fcNote").textContent="needs the 8 points from tab 2"; return; }
+  if(g.length<2){ drawMap(ctx,1600,1000,[],{key:false,cs:"fc"}); $("fcNote").textContent="needs the 8 points from tab 2"; return; }
   const mp=modelPredict(g);
   const fc=mp||persistPredict(g);
   $("fcNote").innerHTML = mp?'<span class="good">expert MLP model (IBTrACS-trained) generated '+fc.length+' forecast points</span>'
     :'<span class="warn">model weights not embedded — damped-persistence fallback</span> '+fc.length+' points';
-  drawMap(ctx,1600,1000,g,{key:true,forecast:fc});
+  drawMap(ctx,1600,1000,g,{key:true,forecast:fc,cs:"fc"});
   $("promptBox").value=buildPrompt(g,fc);
   return fc;
 }
@@ -699,6 +721,31 @@ $("pngFc").onclick=()=>$("fcCv").toBlob(b=>{ const a=document.createElement("a")
 $("copyPrompt").onclick=()=>{ $("copyPrompt").textContent="Copied ✓";
   navigator.clipboard.writeText($("promptBox").value).catch(()=>{});
   setTimeout(()=>$("copyPrompt").textContent="Copy prompt",1500); };
+
+/* interactive pan/zoom for the track + forecast maps (drawMap reads VIEWS)
+   wheel zooms at the cursor, drag pans, +/- zoom at centre, Reset restores fit */
+const VIEWS={};
+function bindMap(id,W,H){
+  const cv=$(id), V=VIEWS[id]={z:1,x:0,y:0}, pre=id.endsWith("Cv")?id.slice(0,-2):id;
+  cv.addEventListener("wheel",ev=>{ ev.preventDefault(); if(!E.img&&!T.rows.length) return;
+    const r=cv.getBoundingClientRect();
+    const u=(ev.clientX-r.left)*(W/r.width), v=(ev.clientY-r.top)*(H/r.height);
+    const nz=Math.min(20,Math.max(0.5,V.z*(ev.deltaY<0?1.25:0.8)));
+    V.x=u-nz*(u-V.x)/V.z; V.y=v-nz*(v-V.y)/V.z; V.z=nz; redrawTrack(); },{passive:false});
+  let dr=null;
+  cv.addEventListener("mousedown",e=>{ dr={x:e.clientX,y:e.clientY,vx:V.x,vy:V.y,m:false}; });
+  window.addEventListener("mousemove",e=>{ if(!dr) return;
+    if(Math.hypot(e.clientX-dr.x,e.clientY-dr.y)>3) dr.m=true;
+    if(dr.m){ const r=cv.getBoundingClientRect();
+      V.x=dr.vx+(e.clientX-dr.x)*(W/r.width); V.y=dr.vy+(e.clientY-dr.y)*(H/r.height);
+      redrawTrack(); } });
+  window.addEventListener("mouseup",()=>{ dr=null; });
+  const zoom=f=>{ const u=W/2, v=H/2, nz=Math.min(20,Math.max(0.5,V.z*f));
+    V.x=u-nz*(u-V.x)/V.z; V.y=v-nz*(v-V.y)/V.z; V.z=nz; redrawTrack(); };
+  $(pre+"ZoIn").onclick=()=>zoom(1.35); $(pre+"ZoOut").onclick=()=>zoom(1/1.35);
+  $(pre+"ZoRst").onclick=()=>{ V.z=1; V.x=0; V.y=0; redrawTrack(); };
+}
+bindMap("trkCv",1600,1000); bindMap("fcCv",1600,1000);
 
 /* ---------------- tabs ---------------- */
 function show(id){ ["Eye","Track","Forecast"].forEach(t=>{
