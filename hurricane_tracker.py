@@ -201,7 +201,16 @@ function saveState(){ try{ localStorage.setItem("ht_v1", JSON.stringify({
   cal:E.cal.map(c=>({x:c.x,y:c.y,lat:c.latEl.value,lon:c.lonEl.value})), eye:E.eye, rows:T.rows })); }catch(e){} }
 function loadState(){ try{ const s=JSON.parse(localStorage.getItem("ht_v1")||"null");
   if(s&&Array.isArray(s.rows)&&s.rows.length===8){ T.rows=s.rows.map(r=>({time:r.time||"",lat:r.lat||"",
-    lon:r.lon||"",wind:r.wind||"",pres:r.pres||"",sst:r.sst||""})); renderDataTbl(); } }catch(e){} }
+    lon:r.lon||"",wind:r.wind||"",pres:r.pres||"",sst:r.sst||""})); renderDataTbl();
+    if(Array.isArray(s.cal)&&s.cal.length){ E.cal=s.cal.map(c=>{
+      const latEl=document.createElement("input"), lonEl=document.createElement("input");
+      latEl.value=c.lat||""; lonEl.value=c.lon||"";
+      latEl.addEventListener("input",eyeFit); lonEl.addEventListener("input",eyeFit);
+      return {x:c.x,y:c.y,latEl,lonEl}; });
+      renderCalTable(); eyeFit(); }
+    if(s.eye&&isFinite(s.eye.x)&&isFinite(s.eye.y)){ E.eye={x:s.eye.x,y:s.eye.y}; updEyeOut(); }
+    return true; } }catch(e){}
+  return false; }
 
 /* ---------------- shared math ---------------- */
 function parseDMS(s){
@@ -394,7 +403,7 @@ eyeCv.addEventListener("wheel",ev=>{
   const p=screenToImg(ev), k=ev.deltaY<0?1.25:0.8;
   const r=eyeCv.getBoundingClientRect();
   const sx=(ev.clientX-r.left)*(eyeCv.width/r.width), sy=(ev.clientY-r.top)*(eyeCv.height/r.height);
-  E.scale=Math.min(40,Math.max(0.2,E.scale*k));
+  E.scale=Math.min(40,Math.max(0.2*(E.fitScale||1),E.scale*k));
   E.ox=sx-p.x*E.scale; E.oy=sy-p.y*E.scale; drawEye();
 },{passive:false});
 function drawLoupe(ev){
@@ -412,7 +421,7 @@ function drawLoupe(ev){
   loupe.style.left=Math.max(0,lx)+"px"; loupe.style.top=Math.max(0,ly)+"px";
   lp.fillStyle="#000"; lp.fillRect(0,0,170,170);
   const L=8, hw=170/L/2;  // fixed 8x magnification of the raw image around the cursor, any view zoom
-  lp.drawImage(E.img, sx/E.scale-hw, sy/E.scale-hw, hw*2, hw*2, 0,0,170,170);
+  lp.drawImage(E.img, (sx-E.ox)/E.scale-hw, (sy-E.oy)/E.scale-hw, hw*2, hw*2, 0,0,170,170);
   lp.strokeStyle="#ff5d5d"; lp.lineWidth=2; lp.beginPath(); lp.moveTo(85,73); lp.lineTo(85,97);
   lp.moveTo(73,85); lp.lineTo(97,85); lp.stroke();
   lp.strokeStyle="rgba(255,93,93,.7)"; lp.lineWidth=2.5; lp.beginPath(); lp.arc(85,85,81,0,7); lp.stroke();
@@ -421,6 +430,7 @@ function loadEyeImage(src){
   const im=new Image();
   im.onload=()=>{ E.img=im; E.w=im.width; E.h=im.height; E.cal=[]; E.eye=null; E.locked=false; E.fit=null;
     const k=Math.min(eyeCv.width/im.width,eyeCv.height/im.height)*0.98;
+    E.fitScale=k; // zoom-out floor is relative to fit, so a small fit scale can still zoom out
     E.scale=k; E.ox=(eyeCv.width-im.width*k)/2; E.oy=(eyeCv.height-im.height*k)/2;
     loupe.style.display="block";
     renderCalTable(); drawEye(); updEyeOut(); };
@@ -448,7 +458,7 @@ $("viewRst").onclick=()=>{ if(!E.img) return; E.scale=Math.min(eyeCv.width/E.w,e
   E.ox=(eyeCv.width-E.w*E.scale)/2; E.oy=(eyeCv.height-E.h*E.scale)/2; drawEye(); };
 function eyeZoom(k){ if(!E.img) return; const u=eyeCv.width/2, v=eyeCv.height/2;
   const ixp=(u-E.ox)/E.scale, iyp=(v-E.oy)/E.scale;
-  E.scale=Math.min(40,Math.max(0.2,E.scale*k));
+  E.scale=Math.min(40,Math.max(0.2*(E.fitScale||1),E.scale*k));
   E.ox=u-ixp*E.scale; E.oy=v-iyp*E.scale; drawEye(); }
 $("eyeZoIn").onclick=()=>eyeZoom(1.35); $("eyeZoOut").onclick=()=>eyeZoom(1/1.35);
 $("eyeCamBtn").onclick=async()=>{
@@ -543,6 +553,8 @@ function drawMap(ctx,W,H,g,opts){
   // sea tint (device space so a panned view never shows a seam)
   const gr=ctx.createLinearGradient(0,0,0,H); gr.addColorStop(0,"#0d2438"); gr.addColorStop(1,"#071726");
   ctx.fillStyle=gr; ctx.fillRect(0,0,W,H);
+  // clip map content so panned/zoomed tracks never paint through the key column
+  ctx.save(); ctx.beginPath(); ctx.rect(0,0,W-keyW,H); ctx.clip();
   // user pan/zoom (wheel + drag + buttons), keyed by canvas
   const V=VIEWS[opts.cs];
   if(V&&(V.z!==1||V.x||V.y)){ ctx.save(); ctx.translate(V.x,V.y); ctx.scale(V.z,V.z); }
@@ -592,6 +604,7 @@ function drawMap(ctx,W,H,g,opts){
     ctx.strokeStyle="rgba(190,220,255,.5)"; ctx.lineWidth=1; ctx.strokeRect(x+20,y-30,wdt,30);
     ctx.fillStyle="#eaf4ff"; ctx.fillText(lab,x+27,y-8); });
   if(VIEWS[opts.cs]&&(VIEWS[opts.cs].z!==1||VIEWS[opts.cs].x||VIEWS[opts.cs].y)) ctx.restore();
+  ctx.restore(); // end key-column clip
   // Saffir-Simpson key in DEVICE space: a fixed legend, never scaled by the map zoom
   if(opts.key!==false){ const kx=W-keyW+20, ky=60;
     ctx.fillStyle="rgba(6,16,28,.92)"; ctx.fillRect(kx-14,ky-56,keyW-24,560);
@@ -632,10 +645,24 @@ $("csvExBtn").onclick=()=>setRows(parseCSV(EXAMPLE_CSV));
 $("rowsClr").onclick=()=>{ T.rows=blankRows(8); renderDataTbl(); saveState(); };
 
 /* ---------------- TAB 3: FORECAST ---------------- */
+function resample3h(g){ // model trained on strict 3 h steps: 8 uniform points ending at the last observation
+  const last=g[g.length-1], out=[];
+  for(let i=0;i<8;i++){ const h=last.h-21+3*i;
+    let r;
+    if(h<=g[0].h) r=g[0]; else if(h>=last.h) r=last;
+    else { let k=1; while(g[k].h<h) k++;
+      const a=g[k-1], b=g[k], t=(h-a.h)/(b.h-a.h);
+      const mix=(x,y)=>(isNaN(x)||isNaN(y))?(isNaN(x)?y:x):x+(y-x)*t;
+      r={lat:mix(a.lat,b.lat),lon:mix(a.lon,b.lon),wind:mix(a.wind,b.wind),
+         pres:mix(a.pres,b.pres),sst:mix(a.sst,b.sst)}; }
+    out.push({time:r.time,lat:r.lat,lon:r.lon,wind:r.wind,pres:r.pres,sst:r.sst,h});
+  }
+  return out;
+}
 function modelFeatures(g){
   const f=[];
   for(let k=1;k<g.length;k++) f.push(g[k].lat-g[k-1].lat, g[k].lon-g[k-1].lon,
-    g[k].wind-g[k-1].wind, g[k].pres-g[k-1].pres,
+    g[k].wind-g[k-1].wind, (isNaN(g[k].pres)||isNaN(g[k-1].pres))?0:g[k].pres-g[k-1].pres,
     (isNaN(g[k].sst)||isNaN(g[k-1].sst))?0:g[k].sst-g[k-1].sst);
   const L=g[g.length-1];
   let dLa=0,dLo=0,sp=0;
@@ -643,12 +670,13 @@ function modelFeatures(g){
     dLa+=a; dLo+=b; sp+=Math.hypot(a,b); }
   dLa/=g.length-1; dLo/=g.length-1; sp/=g.length-1;
   // SST held at the training constant (IBTrACS has no SST; keeps features in-distribution)
-  f.push(L.lat,L.lon,L.wind,L.pres,isNaN(L.sst)?28.0:L.sst,sp,Math.atan2(dLo,dLa));
+  f.push(L.lat,L.lon,L.wind,isNaN(L.pres)?1000:L.pres,isNaN(L.sst)?28.0:L.sst,sp,Math.atan2(dLo,dLa));
   return f;
 }
 function modelPredict(g){
   if(!MODEL.W1) return null;
   const x=modelFeatures(g);
+  if(x.length!==MODEL.n_in) return null; // wrong row count would silently misindex the weights
   const n=x.map((v,i)=>(v-MODEL.mu[i])/MODEL.sd[i]);
   const h=new Array(MODEL.hidden);
   for(let j=0;j<MODEL.hidden;j++){ let s=MODEL.b1[j];
@@ -658,6 +686,7 @@ function modelPredict(g){
   for(let k=0;k<out.length;k++){ let s=MODEL.b2[k];
     for(let j=0;j<MODEL.hidden;j++) s+=h[j]*MODEL.W2[k*MODEL.hidden+j];
     out[k]=s*MODEL.osd[k]+MODEL.omu[k]; }
+  if(out.some(v=>!isFinite(v))) return null; // NaN features must fall back, not blank the map
   const pts=[]; let la=g[g.length-1].lat, lo=g[g.length-1].lon;
   for(let k=0;k<4;k++){ la+=out[2*k]; lo+=out[2*k+1]; pts.push({lat:la,lon:lo}); }
   return pts;
@@ -701,23 +730,27 @@ function buildPrompt(g,fc){
   lines.push("FORECAST — derived from the observed wind-speed trend ("+trend+
     " "+windRange+", Category "+catOf(peak.wind)+" peak at "+peak.time+
     "), pressure change ("+presChg+"), and sea surface temperature ("+sstRange+").");
-  lines.push("Model: locally-trained expert neural path model (MLP, "+MODEL.n_in+"-input, trained on NOAA IBTrACS historical tracks, runs fully offline). Predicted "+cd+" h steps:");
+  lines.push("Model: locally-trained expert neural path model (MLP, "+MODEL.n_in+"-input, trained on NOAA IBTrACS historical tracks, runs fully offline). Predicted 3 h steps:"+(cd!==3?" (observations resampled from "+cd+" h to the model's native 3 h cadence)":""));
   fc.forEach((p,i)=>lines.push("  F"+(i+1)+": "+fmtDMSfull(p.lat,true)+" "+fmtDMSfull(p.lon,false)));
   lines.push("");
   lines.push("RENDER: dark ocean map with 1° graticule, solid observed track (8 markers labelled with time and wind speed, colour-coded by Saffir-Simpson category), dashed yellow forecast line through F1-F4 with a uncertainty cone, category key, title 'Track + AI Forecast'.");
   return lines.join("\\n");
 }
+let fcCache={key:null,fc:null,mp:false};
 function redrawForecast(pre){
   const g=pre||cleanRows();
   const fcCv=$("fcCv"), ctx=fcCv.getContext("2d");
-  if(g.length<2){ drawMap(ctx,1600,1000,[],{key:false,cs:"fc"}); $("fcNote").textContent="needs the 8 points from tab 2"; return; }
-  const mp=modelPredict(g);
-  const fc=mp||persistPredict(g);
-  $("fcNote").innerHTML = mp?'<span class="good">expert MLP model (IBTrACS-trained) generated '+fc.length+' forecast points</span>'
-    :'<span class="warn">model weights not embedded — damped-persistence fallback</span> '+fc.length+' points';
-  drawMap(ctx,1600,1000,g,{key:true,forecast:fc,cs:"fc"});
-  $("promptBox").value=buildPrompt(g,fc);
-  return fc;
+  if(g.length<2){ fcCache.key=null; drawMap(ctx,1600,1000,[],{key:false,cs:"fc"}); $("fcNote").textContent="needs the 8 points from tab 2"; return; }
+  const key=JSON.stringify(g);
+  if(key!==fcCache.key){ // rerun MLP + prompt only on data change: pan/zoom must not clobber manual prompt edits
+    const mp=modelPredict(resample3h(g));
+    fcCache={key,fc:mp||persistPredict(g),mp:!!mp};
+    $("promptBox").value=buildPrompt(g,fcCache.fc);
+  }
+  $("fcNote").innerHTML = fcCache.mp?'<span class="good">expert MLP model (IBTrACS-trained) generated '+fcCache.fc.length+' forecast points</span>'
+    :'<span class="warn">model weights not embedded — damped-persistence fallback</span> '+fcCache.fc.length+' points';
+  drawMap(ctx,1600,1000,g,{key:true,forecast:fcCache.fc,cs:"fc"});
+  return fcCache.fc;
 }
 $("fcRun").onclick=()=>redrawForecast();
 $("pngTrack").onclick=()=>$("trkCv").toBlob(b=>{ const a=document.createElement("a");
@@ -735,7 +768,7 @@ function bindMap(id,W,H){
   const cv=$(id), pre=id.endsWith("Cv")?id.slice(0,-2):id, V=VIEWS[pre]={z:1,x:0,y:0};
   function clean(){ if(!isFinite(V.x)||!isFinite(V.y)){ V.x=0; V.y=0; } }  // NaN (hidden-canvas wheel) must not stick
   function vis(){ const r=cv.getBoundingClientRect(); return r.width>2&&r.height>2?r:null; }
-  cv.addEventListener("wheel",ev=>{ ev.preventDefault(); if(!E.img&&!T.rows.length) return;
+  cv.addEventListener("wheel",ev=>{ ev.preventDefault(); if(!cleanRows().length) return;
     const r=vis(); if(!r) return;
     const u=(ev.clientX-r.left)*(W/r.width), v=(ev.clientY-r.top)*(H/r.height);
     clean();
@@ -743,7 +776,8 @@ function bindMap(id,W,H){
     V.x=u-nz*(u-V.x)/V.z; V.y=v-nz*(v-V.y)/V.z; V.z=nz; redrawTrack(); },{passive:false});
   let dr=null;
   cv.addEventListener("mousedown",e=>{ dr={x:e.clientX,y:e.clientY,vx:V.x,vy:V.y,m:false}; });
-  window.addEventListener("mousemove",e=>{ if(!dr) return;
+  window.addEventListener("mousemove",e=>{ if(dr&&e.buttons===0){ dr=null; return; } // mouseup lost outside window
+    if(!dr) return;
     if(Math.hypot(e.clientX-dr.x,e.clientY-dr.y)>3) dr.m=true;
     if(dr.m){ const r=vis(); if(!r) return; clean();
       V.x=dr.vx+(e.clientX-dr.x)*(W/r.width); V.y=dr.vy+(e.clientY-dr.y)*(H/r.height);
@@ -766,7 +800,7 @@ $("tabEye").onclick=()=>show("Eye"); $("tabTrack").onclick=()=>show("Track"); $(
 window.addEventListener("keydown",ev=>{
   if(ev.target.tagName==="INPUT"||ev.target.tagName==="TEXTAREA") return;
   if(ev.key==="1") show("Eye"); else if(ev.key==="2") show("Track"); else if(ev.key==="3") show("Forecast");
-  else if(ev.key==="l"||ev.key==="L"){ ev.preventDefault(); $("lockBtn").click(); }
+  else if((ev.key==="l"||ev.key==="L")&&$("secEye").classList.contains("on")){ ev.preventDefault(); $("lockBtn").click(); }
   else if(ev.key==="Enter"||ev.key===" "){ ev.preventDefault(); timerInt?timerStop():timerStart(); } });
 
 /* ---------------- selftest ---------------- */
@@ -849,7 +883,7 @@ if(location.search.indexOf("selftest")>=0){
   setRows(parseCSV(EXAMPLE_CSV));
   const pre=$("selftest"); pre.style.display="block"; pre.textContent=selftest();
 }
-setRows(blankRows(8));
+if(!loadState()) setRows(blankRows(8));
 const h=(location.hash||"").toLowerCase();
 show(h.includes("track")?"Track":h.includes("forecast")?"Forecast":"Eye");
 </script></body></html>
