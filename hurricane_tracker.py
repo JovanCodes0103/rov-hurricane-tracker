@@ -58,7 +58,19 @@ textarea{width:100%;background:#0b1826;color:var(--tx);border:1px solid var(--li
 h3{margin:2px 0 8px;font-size:15px;color:var(--acc)}
 .spacer{height:10px}
 #status{margin-left:auto;font-size:13px;color:var(--dim)}
-</style></head><body>
+</style>
+<style>.mlKey{position:absolute;top:10px;right:10px;z-index:5;background:rgba(6,16,28,.96);border:2px solid #3a5a80;border-radius:8px;padding:10px 12px;font:13px/1.5 system-ui;color:#fff}
+.mlKey b{display:block;font-size:14px;margin-bottom:6px;color:#fff}
+/* one grid for header + rows so the columns line up */
+.mlKey .hd,.mlKey .kr{display:grid;grid-template-columns:30px 56px 90px 74px;column-gap:8px;align-items:center;white-space:nowrap}
+.mlKey .hd{color:#9fc3e8;font-size:11px;text-transform:uppercase;letter-spacing:.5px;border-bottom:1px solid #3a5a80;padding-bottom:4px;margin-bottom:4px}
+.mlKey .kr{padding:3px 0;border-bottom:1px solid #24405f}
+.mlKey .kr:last-child{border-bottom:none}
+.mlKey .sw{width:30px;height:16px;border-radius:3px;border:1px solid rgba(255,255,255,.35)}
+.mlKey .cat{font-weight:700;color:#fff}
+.mlKey .rng{text-align:right;font-weight:600;color:#fff}
+.mlKey .ldr{text-align:right;color:#c6d9ee}</style>
+</head><body>
 <header>
 <h1>ROV Hurricane Tracker</h1>
 <div class="tabs">
@@ -116,7 +128,11 @@ h3{margin:2px 0 8px;font-size:15px;color:var(--acc)}
 <div class="row">
 <div class="panel" style="flex:1 1 640px">
 <h3>Track map</h3>
-<canvas id="trkCv" width="1600" height="1000"></canvas>
+<div id="trkWrap" style="position:relative;width:100%;height:500px;border-radius:8px;overflow:hidden">
+<div id="mapTrk" style="position:absolute;top:0;left:0;right:0;bottom:0"></div>
+<div id="trkKey" class="mlKey" style="display:none"></div>
+<canvas id="trkCv" width="1600" height="1000" style="position:relative;background:transparent"></canvas>
+</div>
 <div class="bar">
 <button class="act" id="trkZoOut">−</button><button class="act" id="trkZoIn">+</button><button class="act" id="trkZoRst">Reset view</button>
 <button class="act" id="pngTrack">Export track PNG</button>
@@ -143,7 +159,11 @@ h3{margin:2px 0 8px;font-size:15px;color:var(--acc)}
 <div class="row">
 <div class="panel" style="flex:1 1 640px">
 <h3>AI graphic — model forecast overlay</h3>
-<canvas id="fcCv" width="1600" height="1000"></canvas>
+<div id="fcWrap" style="position:relative;width:100%;height:500px;border-radius:8px;overflow:hidden">
+<div id="mapFc" style="position:absolute;top:0;left:0;right:0;bottom:0"></div>
+<div id="fcKey" class="mlKey" style="display:none"></div>
+<canvas id="fcCv" width="1600" height="1000" style="position:relative;background:transparent"></canvas>
+</div>
 <div class="bar">
 <button class="act" id="fcRun">Run model</button>
 <button class="act" id="fcZoOut">−</button><button class="act" id="fcZoIn">+</button><button class="act" id="fcZoRst">Reset view</button>
@@ -332,11 +352,18 @@ function drawEye(){
   elx.imageSmoothingEnabled = E.scale<3;
   elx.drawImage(E.img,0,0);
   elx.restore();
-  // markers
+  // markers + their entered coordinate labels
   E.cal.forEach((c,i)=>{ const x=c.x*E.scale+E.ox, y=c.y*E.scale+E.oy;
     elx.strokeStyle="#4db1ff"; elx.lineWidth=2;
     elx.strokeRect(x-7,y-7,14,14);
-    elx.fillStyle="#4db1ff"; elx.font="bold 14px system-ui"; elx.fillText(String(i+1),x+10,y-8); });
+    elx.fillStyle="#4db1ff"; elx.font="bold 14px system-ui"; elx.fillText(String(i+1),x+10,y-8);
+    const la=c.la!=null?c.la:parseDMS(c.latEl.value), lo=c.lo!=null?c.lo:parseDMS(c.lonEl.value);
+    if(la!=null&&lo!=null){ const lbl=fmtLL(la,lo);
+      elx.font="bold 15px system-ui";
+      const tw=elx.measureText(lbl).width;
+      elx.fillStyle="rgba(4,18,31,.8)"; elx.fillRect(x+10,y-28,tw+14,24);
+      elx.strokeStyle="rgba(77,177,255,.5)"; elx.lineWidth=1; elx.strokeRect(x+10,y-28,tw+14,24);
+      elx.fillStyle="#cfe7ff"; elx.fillText(lbl,x+17,y-10); } });
   if(E.eye){ const x=E.eye.x*E.scale+E.ox, y=E.eye.y*E.scale+E.oy;
     elx.strokeStyle=E.locked?"#3ddc84":"#ff5d5d"; elx.lineWidth=2;
     elx.beginPath(); elx.arc(x,y,10,0,7); elx.moveTo(x-18,y); elx.lineTo(x+18,y);
@@ -602,10 +629,10 @@ function drawMap(ctx,W,H,g,opts){
       ctx.fillStyle=CATCOL[row[0]]; ctx.fillRect(kx,ry,64,50);
       ctx.fillStyle=CATTXT[row[0]]; ctx.font="bold 22px system-ui"; ctx.textAlign="center";
       ctx.fillText(String(row[0]),kx+32,ry+32); ctx.textAlign="left";
-      ctx.fillStyle="#dce8f5"; ctx.font="20px system-ui";
-      ctx.fillText(row[1],kx+120,ry+22); ctx.fillText(row[2],kx+230,ry+22);
-      ctx.fillStyle="#8aa3bd"; ctx.font="15px system-ui"; ctx.fillText("km/h",kx+120+ctx.measureText(row[1]).width+6,ry+22);
-      ctx.fillText("mph",kx+230+ctx.measureText(row[2]).width+6,ry+22); });
+      ctx.fillStyle="#dce8f5"; ctx.font="18px system-ui";
+      ctx.fillText(row[1],kx+118,ry+22); ctx.fillText(row[2],kx+218,ry+22);
+      ctx.fillStyle="#8aa3bd"; ctx.font="13px system-ui";
+      ctx.fillText("km/h",kx+118,ry+38); ctx.fillText("mph",kx+218,ry+38); });
     ctx.fillStyle="#8aa3bd"; ctx.font="16px system-ui";
     const er=E.eye&&E.fit?pxToLL(E.eye.x,E.eye.y):null;
     ctx.fillText("Eye read: "+(er?fmtLL(er.lat,er.lon):"—"),kx,ky+490);
@@ -621,6 +648,7 @@ function redrawTrack(){
   if(n===0&&T.rows.length===8&&T.rows[0].time!=="") nt.innerHTML='<span class="bad">CSV header not recognised — check column names, or type the printed sheet below.</span>';
   drawMap($("trkCv").getContext("2d"),1600,1000,g,{key:true,cs:"trk"});
   redrawForecast(g);
+  redrawML("mapTrk",g);
 }
 $("csvBtn").onclick=()=>$("csvFile").click();
 $("csvFile").onchange=ev=>{ const f=ev.target.files[0]; if(!f) return;
@@ -736,6 +764,7 @@ function redrawForecast(pre){
   $("fcNote").innerHTML = fcCache.mp?'<span class="good">expert MLP model (IBTrACS-trained) generated '+fcCache.fc.length+' forecast points</span>'
     :'<span class="warn">model weights not embedded — damped-persistence fallback</span> '+fcCache.fc.length+' points';
   drawMap(ctx,1600,1000,g,{key:true,forecast:fcCache.fc,cs:"fc"});
+  redrawML("mapFc",g);
   return fcCache.fc;
 }
 $("fcRun").onclick=()=>redrawForecast();
@@ -774,15 +803,179 @@ function bindMap(id,W,H){
 }
 bindMap("trkCv",1600,1000); bindMap("fcCv",1600,1000);
 
+/* ---------------- MapLibre GL background (OpenFreeMap basemap + graticule) ---------------- */
+const ML_JS="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js";
+const ML_CSS="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css";
+let mlLoading=false, mlLoaded=false;
+const mlMaps={}; // {containerId:{map,ready}}
+// webview CSP strips <script src> tags, so load the lib via fetch+eval (works in any browser)
+function loadMLib(){
+  if(mlLoaded||typeof maplibregl!=="undefined"){ mlLoaded=true; return Promise.resolve(); }
+  if(mlLoading) return mlLoading;
+  mlLoading=Promise.all([fetch(ML_JS).then(r=>r.text()),fetch(ML_CSS).then(r=>r.text())])
+    .then(([js,css])=>{ (0,eval)(js); // indirect eval: global scope, never returns a value
+      const st=document.createElement("style"); st.textContent=css; document.head.appendChild(st);
+      mlLoaded=true; }).finally(()=>{ mlLoading=false; });
+  return mlLoading;
+}
+function graticuleGeoJSON(step){
+  const feats=[];
+  for(let lo=-180;lo<=180;lo+=step) feats.push({type:"Feature",geometry:{type:"LineString",coordinates:[[lo,-85],[lo,85]]}});
+  for(let la=-80;la<=80;la+=step) feats.push({type:"Feature",geometry:{type:"LineString",coordinates:[[-180,la],[180,la]]}});
+  return {type:"FeatureCollection",features:feats};
+}
+function buildMLKey(id){ // HTML Saffir-Simpson overlay for the MapLibre view (box-chart rows)
+  const el=document.getElementById(id); if(!el) return;
+  // labels stay white: CATTXT is the on-swatch ink for the canvas key, unreadable on this dark box
+  el.innerHTML='<b>Saffir-Simpson Hurricane Wind Scale</b>'+
+    '<div class="hd"><span></span><span>Category</span><span style="text-align:right">km/h</span><span style="text-align:right">mph</span></div>'+
+    KEYROWS.map(r=>
+    '<div class="kr"><span class="sw" style="background:'+CATCOL[r[0]]+'"></span>'+
+    '<span class="cat">Cat '+r[0]+'</span>'+
+    '<span class="rng">'+r[1]+'</span><span class="ldr">'+r[2]+'</span></div>').join("");
+  $(id).style.display="block";
+}
+function showCanvasMap(containerId, cvId, on){ // on: canvas drawn (offline); off: MapLibre map shown
+  const cv=document.getElementById(cvId); if(cv) cv.style.display=on?"block":"none";
+  const key=document.getElementById(containerId==="mapTrk"?"trkKey":containerId==="mapFc"?"fcKey":"");
+  if(key) key.style.display=on?"none":"block";
+}
+function initML(containerId){ // one map per canvas area: mapTrk, mapFc
+  if(mlMaps[containerId]) return;
+  const el=document.getElementById(containerId); if(!el) return;
+  const cvId=containerId==="mapTrk"?"trkCv":containerId==="mapFc"?"fcCv":"";
+  loadMLib().then(()=>{
+    const m=new maplibregl.Map({container:containerId,
+      style:"https://tiles.openfreemap.org/styles/liberty",
+      center:[-76,32], zoom:5, attributionControl:false});
+    m.addControl(new maplibregl.NavigationControl({visualizePitch:false}),"top-right");
+    m.on("load",()=>{
+      mlMaps[containerId]={map:m, ready:true};
+      showCanvasMap(containerId,cvId,false); // map becomes the live view; canvas stays for export/offline
+      buildMLKey(containerId==="mapTrk"?"trkKey":containerId==="mapFc"?"fcKey":"");
+      m.addSource("grat",{type:"geojson",data:graticuleGeoJSON(1)});
+      m.addLayer({id:"grat-lines",type:"line",source:"grat",
+        paint:{"line-color":"rgba(255,255,255,.45)","line-width":1}});
+      // track-src + its layers are created by ensureTrackSrc() on the first data sync (redrawML)
+      redrawML(containerId);
+    });
+    // per-tile errors (e.g. a missing font glyph) must NOT re-show the canvas on top of the map
+    m.on("error",()=>{ if(!mlMaps[containerId]||!mlMaps[containerId].ready) showCanvasMap(containerId,cvId,true); });
+  }).catch(e=>{ showCanvasMap(containerId,cvId,true); });
+}
+function trackData(pre, withFc){ // FeatureCollection: observed track always, forecast only on the Forecast map
+  const g=pre||cleanRows(), fc=withFc?(fcCache.fc||[]):[], feats=[];
+  if(g.length>1){
+    feats.push({type:"Feature",properties:{kind:"obs"},geometry:{type:"LineString",
+      coordinates:g.map(r=>[r.lon,r.lat])}});
+    g.forEach((r,i)=>{
+      const c=catOf(r.wind), col=CATCOL[c]||"#4db1ff";
+      const detail=Math.round(r.wind)+" km/h · "+r.time+"<br>"+fmtLL(r.lat,r.lon)+
+        (!isNaN(r.pres)?"<br>"+Math.round(r.pres)+" mb":"")+(!isNaN(r.sst)?" · SST "+r.sst.toFixed(1)+"°C":"");
+      // alt: labels alternate below/above the line so neighbours on a dense track stay readable
+      feats.push({type:"Feature",properties:{kind:"pt",alt:i%2,color:col,label:r.time+"  "+Math.round(r.wind)+" km/h",detail},
+        geometry:{type:"Point",coordinates:[r.lon,r.lat]}});
+    });
+  }
+  if(fc.length&&g.length){
+    const last=g[g.length-1], coords=[last,...fc];
+    feats.push({type:"Feature",properties:{kind:"fc"},geometry:{type:"LineString",
+      coordinates:coords.map(p=>[p.lon,p.lat])}});
+    // prediction uncertainty cone: widening corridor around the forecast line
+    feats.push({type:"Feature",properties:{kind:"cone"},geometry:{type:"Polygon",
+      coordinates:[conePath(last,fc)]}});
+    fc.forEach((p,i)=>feats.push({type:"Feature",properties:{kind:"pt",alt:(g.length+i)%2,color:"#ffd43b",
+      label:"F"+(i+1)+"  "+fmtLL(p.lat,p.lon),detail:"Forecast point F"+(i+1)+"<br>"+fmtLL(p.lat,p.lon)},
+      geometry:{type:"Point",coordinates:[p.lon,p.lat]}}));
+  }
+  return {type:"FeatureCollection",features:feats};
+}
+function ensureTrackSrc(m, pre, withFc){ // create track-src + layers once per map; idempotent
+  if(m.getSource("track-src")) return;
+  m.addSource("track-src",{type:"geojson",data:trackData(pre,withFc)});
+  m.addLayer({id:"fc-fill",type:"fill",source:"track-src",
+    filter:["==","kind","cone"],
+    paint:{"fill-color":"#ffd43b","fill-opacity":0.15}});
+  m.addLayer({id:"fc-line",type:"line",source:"track-src",
+    filter:["==","kind","fc"],
+    paint:{"line-color":"#ffd43b","line-width":3,"line-dasharray":[8,6]}});
+  m.addLayer({id:"track-line",type:"line",source:"track-src",
+    filter:["==","kind","obs"],
+    paint:{"line-color":"#4db1ff","line-width":4}});
+  m.addLayer({id:"track-pts",type:"circle",source:"track-src",
+    filter:["==","kind","pt"],
+    paint:{"circle-radius":8,"circle-color":["get","color"],"circle-stroke-width":2,"circle-stroke-color":"#fff"}});
+  // text-font MUST be a stack OpenFreeMap serves: the MapLibre default ("Open Sans Regular,Arial Unicode MS Regular")
+  // 404s on its font server, which fails the whole tile parse and blanks every layer on this source.
+  [["track-lbl",0,[0,1.4]],["track-lbl-b",1,[0,-1.4]]].forEach(([id,alt,off])=>
+    m.addLayer({id,type:"symbol",source:"track-src",
+      filter:["all",["==","kind","pt"],["==","alt",alt]],
+      layout:{"text-field":["get","label"],"text-font":["Noto Sans Regular"],"text-size":12,"text-offset":off,
+        "text-allow-overlap":true,"text-ignore-placement":true},
+      paint:{"text-color":"#fff","text-halo-color":"#04121f","text-halo-width":2}}));
+  // click a hurricane point => popup with its full data row
+  m.on("click","track-pts",e=>{
+    const f=e.features[0], p=f.properties;
+    new maplibregl.Popup({closeButton:false}).setLngLat(f.geometry.coordinates)
+      .setHTML('<b>'+p.label+'</b><br>'+p.detail).addTo(m);
+  });
+  m.on("mouseenter","track-pts",()=>m.getCanvas().style.cursor="pointer");
+  m.on("mouseleave","track-pts",()=>m.getCanvas().style.cursor="");
+}
+function redrawML(containerId, pre){
+  const inst=mlMaps[containerId]; if(!inst||!inst.ready) return;
+  const m=inst.map, g=pre||cleanRows(), withFc=containerId==="mapFc";
+  ensureTrackSrc(m, pre, withFc); // create on first sync; setData on subsequent syncs
+  const src=m.getSource("track-src");
+  if(src) src.setData(trackData(pre, withFc));
+  if(g.length){
+    const la0=Math.min(...g.map(r=>r.lat)),la1=Math.max(...g.map(r=>r.lat));
+    const lo0=Math.min(...g.map(r=>r.lon)),lo1=Math.max(...g.map(r=>r.lon));
+    if(la0===la1&&lo0===lo1){ m.setCenter([lo0,la0]); m.setZoom(6); }
+    else{ const pad=Math.max(2,(la1-la0)*0.4,(lo1-lo0)*0.4);
+      // keep every point clear of the wind-scale key sitting in the top-right corner
+      const key=document.getElementById(containerId==="mapTrk"?"trkKey":"fcKey");
+      const right=(key&&key.offsetWidth?key.offsetWidth:260)+70;
+      m.fitBounds([[lo0-pad,la0-pad],[lo1+pad,la1+pad]],{padding:{top:60,left:50,bottom:50,right},duration:300}); }
+  }
+}
+// cone polygon: corridor widening 30..150 km half-width along the forecast line
+function conePath(last,fc){
+  const all=[last,...fc], ring=[];
+  for(let k=0;k<all.length;k++){
+    const p=all[k], t=k/(all.length-1), wKm=(30+120*t)/111.0;
+    // direction at this point (prev->next clamped at ends)
+    const a=all[Math.max(0,k-1)], b=all[Math.min(all.length-1,k+1)];
+    let dl=b.lat-a.lat, dn=b.lon-a.lon;
+    const nl=Math.hypot(dl,dn)||1; dl/=nl; dn/=nl;
+    ring.push([p.lon-dn*wKm,p.lat+dl*wKm]);
+  }
+  for(let k=all.length-1;k>=0;k--){
+    const p=all[k], t=k/(all.length-1), wKm=(30+120*t)/111.0;
+    const a=all[Math.max(0,k-1)], b=all[Math.min(all.length-1,k+1)];
+    let dl=b.lat-a.lat, dn=b.lon-a.lon;
+    const nl=Math.hypot(dl,dn)||1; dl/=nl; dn/=nl;
+    ring.push([p.lon+dn*wKm,p.lat-dl*wKm]);
+  }
+  ring.push(ring[0]); // GeoJSON rings must close
+  return ring;
+}
+// lazy-init MapLibre when Track/Forecast tab first shown
+function showWithML(id){
+  show(id);
+  if(id==="Track"&&!mlMaps.mapTrk) initML("mapTrk");
+  if(id==="Forecast"&&!mlMaps.mapFc) initML("mapFc");
+}
+
 /* ---------------- tabs ---------------- */
 function show(id){ ["Eye","Track","Forecast"].forEach(t=>{
   $("sec"+t).classList.toggle("on",t===id); $("tab"+t).classList.toggle("on",t===id); });
   if(id==="Eye") drawEye(); }
-$("tabEye").onclick=()=>show("Eye"); $("tabTrack").onclick=()=>show("Track"); $("tabForecast").onclick=()=>show("Forecast");
+$("tabEye").onclick=()=>show("Eye"); $("tabTrack").onclick=()=>showWithML("Track"); $("tabForecast").onclick=()=>showWithML("Forecast");
 /* keyboard shortcuts under time pressure */
 window.addEventListener("keydown",ev=>{
   if(ev.target.tagName==="INPUT"||ev.target.tagName==="TEXTAREA") return;
-  if(ev.key==="1") show("Eye"); else if(ev.key==="2") show("Track"); else if(ev.key==="3") show("Forecast");
+  if(ev.key==="1") show("Eye"); else if(ev.key==="2") showWithML("Track"); else if(ev.key==="3") showWithML("Forecast");
   else if((ev.key==="l"||ev.key==="L")&&$("secEye").classList.contains("on")){ ev.preventDefault(); $("lockBtn").click(); }
   else if(ev.key==="Enter"||ev.key===" "){ ev.preventDefault(); timerInt?timerStop():timerStart(); } });
 
@@ -867,7 +1060,8 @@ if(location.search.indexOf("selftest")>=0){
 }
 if(!loadState()) setRows(blankRows(8));
 const h=(location.hash||"").toLowerCase();
-show(h.includes("track")?"Track":h.includes("forecast")?"Forecast":"Eye");
+const initTab=h.includes("track")?"Track":h.includes("forecast")?"Forecast":"Eye";
+if(initTab==="Track"||initTab==="Forecast") showWithML(initTab); else show(initTab);
 </script></body></html>
 '''
 
